@@ -2,6 +2,7 @@ import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, p
 import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, icon, iconButton, mobileNav, releasePage, sidebar, topbar, visibleBoards} from './views.js';
 import {refsFromDirectory, refsFromFiles} from './git.js';
 import {copyJson, createJsonState, fillJson, formatJsonInput, jsonPage, onJsonInput} from './json-page.js';
+import {mergeBackup, readBackup, writeBackup} from './backup.js';
 
 const STORE = 'dev-workbench-v1';
 const main = document.querySelector('#main');
@@ -414,6 +415,42 @@ function clearDemo() {
   }, '清除示例');
 }
 
+function backupDialog() {
+  formDialog('备份与导入', `<p>下载当前浏览器的待办和分支记录，或选择旧工作台导出的 JSON 备份。导入时会保留当前已有记录。</p>
+    <div>${action('下载备份', 'download-backup', 'folder')}</div>
+    ${field('导入备份文件', '<input type="file" name="backup" accept=".json,application/json">')}`, async values => {
+    const file = values.get('backup');
+    if (!file?.size) return formError('请选择工作台导出的 JSON 备份。');
+    if (file.size > 15_000_000) return formError('备份过大，单次最多导入 15 MB。');
+    const form = dialog.querySelector('form');
+    try {
+      const imported = readBackup(await file.text());
+      if (!dialog.open || form !== dialog.querySelector('form')) return;
+      const next = localStorage.getItem(STORE) ? mergeBackup(state, imported) : imported;
+      localStorage.setItem(STORE, JSON.stringify(next));
+      state = next;
+      dialog.close();
+      render();
+      toast(`导入完成，读取 ${imported.boards.length} 个面板、${imported.tasks.length} 项任务、${imported.releases.length} 个项目版本。`);
+      void checkReminders();
+    } catch (error) {
+      if (dialog.open && form === dialog.querySelector('form')) formError(error.name === 'QuotaExceededError' ? '浏览器空间不足，导入未保存。' : error.message);
+    }
+  }, {label: '导入备份'});
+}
+
+function downloadBackup() {
+  const blob = new Blob([writeBackup(state)], {type: 'application/json'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `workbench-backup-${dateKey()}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
 const actions = {
   nav: key => navigate(key),
   period: key => { ui.period = key; render(); },
@@ -430,6 +467,8 @@ const actions = {
   reminders: () => remindersDialog(),
   'enable-notifications': key => void enableNotifications(key === 'scoped'),
   search: searchDialog,
+  backup: backupDialog,
+  'download-backup': downloadBackup,
   'clear-demo': clearDemo,
   'new-board': () => editBoard(),
   'board-menu': key => {

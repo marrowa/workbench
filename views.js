@@ -48,7 +48,7 @@ export function sidebar(view, state) {
 }
 export function topbar(view, state) {
   return `<div class="breadcrumb"><span>工作区</span>${icon('right')}<strong>${viewLabels[view]}</strong></div>
-    <div class="top-actions"><button type="button" class="search-trigger" data-action="search" aria-label="搜索任务和分支">${icon('search')}<span>搜索记录</span><kbd>Ctrl K</kbd></button>
+    <div class="top-actions"><button type="button" class="search-trigger" data-action="search" aria-label="搜索任务和分支">${icon('search')}<span>搜索记录</span><kbd>Ctrl K</kbd></button>${iconButton('备份与导入', 'backup', 'layers')}
     <button type="button" class="icon-button" data-action="reminders" title="截止提醒" aria-label="截止提醒">${icon('bell')}${state.tasks.some(task => upcoming(task)) ? '<span class="notice-dot"></span>' : ''}</button></div>`;
 }
 export const heading = (title, desc, buttons = '') => `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div>${buttons ? `<div class="heading-actions">${buttons}</div>` : ''}</div>`;
