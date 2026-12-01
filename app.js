@@ -3,13 +3,14 @@ import {action, boardPage, completedPage, completedRows, e, formatDone, formatDu
 import {refsFromDirectory, refsFromFiles} from './git.js';
 import {copyJson, createJsonState, fillJson, formatJsonInput, jsonPage, onJsonInput} from './json-page.js';
 import {mergeBackup, readBackup, writeBackup} from './backup.js';
+import './books-page.js';
 
 const STORE = 'dev-workbench-v1';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
 const toasts = document.querySelector('#toasts');
 const fallback = document.querySelector('#directory-fallback');
-const views = {boards: boardPage, releases: releasePage, completed: completedPage, json: jsonPage};
+const views = {boards: boardPage, releases: releasePage, completed: completedPage, json: jsonPage, books: () => '<workbench-books></workbench-books>'};
 const ui = {view: 'boards', date: dateKey(), period: 'week', allDates: false, completedFilter: '', completedScope: null, json: createJsonState()};
 let state = load();
 let onSubmit = null;
@@ -51,6 +52,10 @@ function render() {
   const left = scroll?.scrollLeft || 0;
   document.querySelector('#sidebar').innerHTML = sidebar(ui.view, state);
   document.querySelector('#topbar').innerHTML = topbar(ui.view, state);
+  if (ui.view === 'books' && main.querySelector('workbench-books')) {
+    main.querySelector('.mobile-nav').outerHTML = mobileNav(ui.view, state);
+    return;
+  }
   main.innerHTML = mobileNav(ui.view, state) + views[ui.view](state, ui);
   sizeCanvas();
   const canvasScroll = main.querySelector('.canvas-scroll');

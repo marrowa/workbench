@@ -24,18 +24,19 @@ const paths = {
   person: 'M5 21v-2a7 7 0 0 1 14 0v2M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
   braces: 'M9 3H7a2 2 0 0 0-2 2v4a3 3 0 0 1-3 3 3 3 0 0 1 3 3v4a2 2 0 0 0 2 2h2m6-18h2a2 2 0 0 1 2 2v4a3 3 0 0 0 3 3 3 3 0 0 0-3 3v4a2 2 0 0 1-2 2h-2',
   copy: 'M8 8h12v12H8zM16 4H4v12',
+  list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
 };
 export const icon = (name, size = 19) => `<svg class="icon" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name] || paths.board}"/></svg>`;
 export const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 export const action = (label, name, glyph, {key = '', cls = '', attrs = ''} = {}) => `<button type="button" class="button ${cls}" data-action="${name}" data-id="${e(key)}" ${attrs}>${glyph ? icon(glyph) : ''}${label}</button>`;
 export const iconButton = (label, name, glyph, {key = '', cls = '', attrs = ''} = {}) => `<button type="button" class="icon-button ${cls}" data-action="${name}" data-id="${e(key)}" title="${e(label)}" aria-label="${e(label)}" ${attrs}>${icon(glyph)}</button>`;
 export const empty = (glyph, title, message, button = '') => `<div class="empty">${icon(glyph)}<strong>${title}</strong><p>${message}</p>${button}</div>`;
-export const viewLabels = {boards: '待办面板', releases: '项目版本', completed: '已完成的任务', json: 'JSON 格式化'};
+export const viewLabels = {boards: '待办面板', releases: '项目版本', completed: '已完成的任务', json: 'JSON 格式化', books: '书库'};
 
 function nav(view, state) {
   const count = state.tasks.filter(task => task.doneAt).length;
   return Object.entries(viewLabels).map(([name, label]) => {
-    const glyph = {boards: 'board', releases: 'git', completed: 'done', json: 'braces'}[name];
+    const glyph = {boards: 'board', releases: 'git', completed: 'done', json: 'braces', books: 'book'}[name];
     const selected = name === view;
     return `<button type="button" data-action="nav" data-id="${name}" class="nav-button ${selected ? 'active' : ''}" ${selected ? 'aria-current="page"' : ''}>${icon(glyph)}${label}${name === 'completed' && count ? `<span class="nav-count">${count}</span>` : ''}</button>`;
   }).join('');
