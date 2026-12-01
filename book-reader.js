@@ -1,12 +1,13 @@
 import {decodeBookText, splitBookText} from './book-formats.js';
+import {createPageOcr, reflowPdfText} from './pdf-text.js';
 
 const foliate = 'https://cdn.jsdelivr.net/npm/foliate-js@1.0.1';
 const pdfjs = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.5.207';
 const policy = "default-src 'none'; img-src blob: data:; style-src 'unsafe-inline' blob:; font-src blob: data:; media-src blob: data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'";
 const themes = {
-  paper: {background: '#fbf7ed', text: '#302c26', accent: '#8e5140'},
-  light: {background: '#ffffff', text: '#22242a', accent: '#7a412f'},
-  dark: {background: '#211f1b', text: '#e7dece', accent: '#efaa8e'},
+  paper: {background: '#faf8f2', text: '#292b28', accent: '#4c6054', muted: '#5c5d56', line: '#ddd9cf', code: '#eeebe2'},
+  light: {background: '#ffffff', text: '#27292c', accent: '#4c6054', muted: '#585c62', line: '#e0e2e5', code: '#f3f4f5'},
+  dark: {background: '#202321', text: '#e4e6e3', accent: '#b8cabb', muted: '#b7beb8', line: '#424943', code: '#2d322e'},
 };
 
 const normalizeIndex = (index, length) => Math.min(length - 1, Math.max(0, Number.isInteger(index) ? index : 0));
@@ -93,9 +94,23 @@ function clearActiveContent(html) {
 
 function bookStyle(settings) {
   const palette = themes[settings.theme] || themes.paper;
-  return `:root{background:${palette.background}!important;color:${palette.text}!important;color-scheme:${settings.theme === 'dark' ? 'dark' : 'light'}}
-body{max-width:42rem!important;margin:0 auto!important;padding:46px 28px 72px!important;box-sizing:content-box!important;color:${palette.text}!important;font-family:'Noto Serif SC','Songti SC','SimSun',Georgia,serif!important;font-size:${settings.size}px!important;line-height:1.8!important;overflow-wrap:anywhere}
-p,li{line-height:inherit!important} img, svg, video{max-width:100%!important;height:auto} a{color:${palette.accent}!important} h1,h2,h3{line-height:1.36!important} pre{white-space:pre-wrap}`;
+  return `
+:root { background: ${palette.background} !important; color-scheme: ${settings.theme === 'dark' ? 'dark' : 'light'}; }
+body { max-width: 51rem !important; margin: 0 auto !important; padding: 32px clamp(20px, 5vw, 36px) 68px !important; box-sizing: border-box !important; background: transparent !important; color: ${palette.text} !important; font: 400 ${settings.size}px/1.72 system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif !important; overflow-wrap: anywhere; }
+p, li { line-height: inherit !important; font-family: inherit !important; }
+p { margin: 0 0 .85em; }
+h1, h2, h3, h4 { font-family: inherit !important; line-height: 1.35 !important; margin: 1.4em 0 .55em; }
+h1 { font-size: 1.55em; } h2 { font-size: 1.3em; } h3 { font-size: 1.12em; }
+body > :first-child { margin-top: 0; }
+img, svg, video { max-width: 100% !important; height: auto; }
+a { color: ${palette.accent} !important; text-underline-offset: .15em; }
+hr { border: 0; border-top: 1px solid ${palette.line}; }
+blockquote { border-inline-start: 2px solid ${palette.line}; color: ${palette.muted}; margin-inline: 0; padding-inline-start: 1em; }
+pre, code, kbd, samp { font-family: ui-monospace, Consolas, monospace; font-size: .88em; }
+pre { background: ${palette.code}; border: 1px solid ${palette.line}; border-radius: 5px; padding: .8em 1em; overflow: auto; white-space: pre; }
+pre code { font-size: inherit; }
+td, th { border-color: ${palette.line}; }
+`;
 }
 
 function titleText(value) {
@@ -248,9 +263,13 @@ function pdfReader(file, stage, callbacks, signal) {
   let documentTask;
   let book;
   let rendering;
+  let imageOperators;
   let ticket = 0;
   let activePage = 0;
   let url;
+  const textCache = new Map();
+  const ocr = createPageOcr(signal);
+  const report = message => callbacks.status?.(message);
   const controller = {
     kind: 'pdf', count: 0, toc: [],
     async start(location) {
@@ -259,15 +278,10 @@ function pdfReader(file, stage, callbacks, signal) {
         const api = await import(`${pdfjs}/build/pdf.mjs`);
         if (signal.aborted) return;
         api.GlobalWorkerOptions.workerSrc = `${pdfjs}/build/pdf.worker.mjs`;
+        imageOperators = new Set(Object.entries(api.OPS).filter(([name]) => /^paint.*(?:Image|Inline)/.test(name)).map(([, code]) => code));
         documentTask = api.getDocument({url, isEvalSupported: false, enableXfa: false, useSystemFonts: true, cMapUrl: `${pdfjs}/cmaps/`, cMapPacked: true, standardFontDataUrl: `${pdfjs}/standard_fonts/`, wasmUrl: `${pdfjs}/wasm/`});
         book = await documentTask.promise;
         if (signal.aborted) return;
-        controller.count = book.numPages;
-        await controller.jump(location?.index);
-        void book.getMetadata().then(({info}) => {
-          if (!signal.aborted) callbacks.metadata({title: titleText(info.Title), author: titleText(info.Author)});
-        }).catch(() => {});
-        void loadOutline();
       } catch {
         if (signal.aborted) return;
         controller.kind = 'native-pdf';
@@ -277,38 +291,50 @@ function pdfReader(file, stage, callbacks, signal) {
         frame.title = '浏览器 PDF 阅读器';
         frame.src = `${url}#page=${Math.max(1, (location?.index || 0) + 1)}`;
         stage.replaceChildren(frame);
-        callbacks.layout('当前使用浏览器 PDF 阅读器，请在正文工具栏翻页。');
+        callbacks.layout('PDF 文本组件未能加载，已打开浏览器自带的 PDF 阅读器。');
+        return;
       }
+      controller.count = book.numPages;
+      void book.getMetadata().then(({info}) => {
+        if (!signal.aborted) callbacks.metadata({title: titleText(info.Title), author: titleText(info.Author)});
+      }).catch(() => {});
+      void loadOutline();
+      await controller.jump(location?.index, location?.fraction);
     },
-    async jump(index) {
+    async jump(index, fraction = 0, forceOcr = false) {
       if (!book || signal.aborted) return;
       const version = ++ticket;
       activePage = normalizeIndex(index, book.numPages);
-      const pageNumber = activePage + 1;
+      const current = activePage;
+      const pageNumber = current + 1;
+      const isCurrent = () => !signal.aborted && version === ticket;
+      const textMode = callbacks.settings.pdfMode !== 'layout';
       rendering?.cancel();
-      const page = await book.getPage(pageNumber);
-      if (signal.aborted || version !== ticket) return;
-      const raw = page.getViewport({scale: 1});
-      const width = Math.min(1040, Math.max(240, stage.clientWidth - 30));
-      const scale = width / raw.width * callbacks.settings.zoom;
-      const ratio = Math.min(devicePixelRatio || 1, 2);
-      const viewport = page.getViewport({scale});
-      const canvas = document.createElement('canvas');
-      canvas.setAttribute('aria-label', `PDF 第 ${pageNumber} 页`);
-      canvas.width = Math.ceil(viewport.width * ratio);
-      canvas.height = Math.ceil(viewport.height * ratio);
-      canvas.style.width = `${Math.ceil(viewport.width)}px`;
-      canvas.style.height = `${Math.ceil(viewport.height)}px`;
-      const scroll = document.createElement('div');
-      scroll.className = 'reader-pdf-scroll';
-      scroll.tabIndex = 0;
-      scroll.append(canvas);
-      rendering = page.render({canvasContext: canvas.getContext('2d'), viewport, transform: [ratio, 0, 0, ratio, 0, 0]});
-      try { await rendering.promise; }
-      catch (error) { if (error.name === 'RenderingCancelledException') return; throw error; }
-      if (signal.aborted || version !== ticket) return;
-      stage.replaceChildren(scroll);
-      callbacks.position({index: activePage, count: book.numPages, fraction: 0, progress: pageNumber / book.numPages});
+      stage.setAttribute('aria-busy', 'true');
+      showMessage(`正在读取第 ${pageNumber} 页…`);
+      report('');
+      controller.recognizing = false;
+      position(current, fraction);
+      callbacks.layout();
+      try {
+        const page = await book.getPage(pageNumber);
+        if (!isCurrent()) return;
+        if (textMode) await showText(page, current, fraction, isCurrent, forceOcr);
+        else await showLayout(page, pageNumber, fraction, isCurrent);
+      } catch (error) {
+        if (!isCurrent() || error.name === 'RenderingCancelledException') return;
+        showMessage('本页无法打开。');
+        callbacks.error(error);
+      } finally {
+        if (isCurrent()) {
+          stage.removeAttribute('aria-busy');
+          controller.recognizing = false;
+          callbacks.layout();
+        }
+      }
+    },
+    recognize() {
+      if (callbacks.settings.pdfMode !== 'layout') return controller.jump(activePage, 0, true);
     },
     async follow(target) {
       let reference = target;
@@ -319,17 +345,120 @@ function pdfReader(file, stage, callbacks, signal) {
       }
     },
     async style(settings) {
-      const changed = settings.zoom !== callbacks.settings.zoom;
+      const old = callbacks.settings;
+      const layout = settings.pdfMode === 'layout';
       callbacks.settings = settings;
-      if (changed && controller.kind === 'pdf') await controller.jump(activePage);
+      if (!book || controller.kind !== 'pdf') return;
+      const scroll = stage.querySelector('.reader-scroll, .reader-pdf-scroll');
+      const fraction = scroll ? scrollState(scroll) : 0;
+      if (old.pdfMode !== settings.pdfMode || (layout && old.zoom !== settings.zoom)) {
+        await controller.jump(activePage, fraction);
+      } else if (!layout && old.size !== settings.size && scroll) {
+        scroll.firstElementChild.style.fontSize = `${settings.size}px`;
+        restoreScroll(scroll, fraction);
+      }
     },
     close() {
       ticket += 1;
       rendering?.cancel();
+      ocr.close();
+      textCache.clear();
       void documentTask?.destroy().catch(() => {});
       if (url) URL.revokeObjectURL(url);
     },
   };
+  function showMessage(message) {
+    const paragraph = document.createElement('p');
+    paragraph.className = 'reader-loading';
+    paragraph.textContent = message;
+    stage.replaceChildren(paragraph);
+  }
+  function position(index, fraction) {
+    callbacks.position({index, count: book.numPages, fraction, progress: (index + 1) / book.numPages});
+  }
+  function mountPage(scroll, fraction, isCurrent) {
+    stage.replaceChildren(scroll);
+    restoreScroll(scroll, fraction);
+    scroll.addEventListener('scroll', () => {
+      if (isCurrent()) position(activePage, scrollState(scroll));
+    }, {passive: true});
+  }
+  async function pageText(page, index) {
+    if (textCache.has(index)) return textCache.get(index);
+    let extracted = '';
+    try {
+      const content = await page.getTextContent();
+      extracted = reflowPdfText(content.items);
+    } catch { /* OCR can still read a page whose text layer cannot be decoded. */ }
+    const significant = extracted.match(/[\p{L}\p{N}]/gu)?.length || 0;
+    let needsOcr = !extracted;
+    if (extracted && significant < 24) {
+      try {
+        const ops = await page.getOperatorList();
+        needsOcr = ops.fnArray.some(code => imageOperators.has(code));
+      } catch { /* Preserve any available text. */ }
+    }
+    const result = {extracted, needsOcr, recognized: null};
+    textCache.set(index, result);
+    if (textCache.size > 72) textCache.delete(textCache.keys().next().value);
+    return result;
+  }
+  async function showText(page, index, fraction, isCurrent, forceOcr) {
+    const content = await pageText(page, index);
+    if (!isCurrent()) return;
+    let failed = false;
+    if (forceOcr || (content.needsOcr && content.recognized === null)) {
+      controller.recognizing = true;
+      callbacks.layout();
+      try {
+        const recognized = await ocr.recognize(page, isCurrent, report);
+        if (recognized !== null && (recognized || content.recognized === null)) content.recognized = recognized;
+      } catch {
+        failed = true;
+        if (isCurrent()) report('OCR 识别失败。请检查网络后重试，或切换到原页。');
+      }
+    }
+    if (!isCurrent()) return;
+    const text = content.recognized || content.extracted;
+    if (!failed) report(content.recognized ? '本页文字由 OCR 识别。' : '');
+    if (!text) {
+      showMessage(failed ? '本页暂时无法提取文字。' : '本页没有识别到文字。');
+      return;
+    }
+    const scroll = document.createElement('div');
+    scroll.className = 'reader-scroll';
+    scroll.tabIndex = 0;
+    const body = document.createElement('article');
+    body.className = 'reader-text reader-pdf-text';
+    body.style.fontSize = `${callbacks.settings.size}px`;
+    for (const paragraph of text.split('\n\n')) {
+      const node = document.createElement('p');
+      node.textContent = paragraph;
+      body.append(node);
+    }
+    scroll.append(body);
+    mountPage(scroll, fraction, isCurrent);
+  }
+  async function showLayout(page, pageNumber, fraction, isCurrent) {
+    const raw = page.getViewport({scale: 1});
+    const width = Math.min(1040, Math.max(240, stage.clientWidth - 30));
+    const scale = width / raw.width * callbacks.settings.zoom;
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    const viewport = page.getViewport({scale});
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('aria-label', `PDF 第 ${pageNumber} 页`);
+    canvas.width = Math.ceil(viewport.width * ratio);
+    canvas.height = Math.ceil(viewport.height * ratio);
+    canvas.style.width = `${Math.ceil(viewport.width)}px`;
+    canvas.style.height = `${Math.ceil(viewport.height)}px`;
+    const scroll = document.createElement('div');
+    scroll.className = 'reader-pdf-scroll';
+    scroll.tabIndex = 0;
+    scroll.append(canvas);
+    rendering = page.render({canvasContext: canvas.getContext('2d'), viewport, transform: [ratio, 0, 0, ratio, 0, 0]});
+    await rendering.promise;
+    if (isCurrent()) mountPage(scroll, fraction, isCurrent);
+  }
   async function loadOutline() {
     const flatten = (items, level = 0) => level > 15 ? [] : (items || []).flatMap(item => [
       ...(item.dest ? [{href: item.dest, label: item.title || '章节', level}] : []),

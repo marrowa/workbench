@@ -4,9 +4,8 @@ import {bookAccept, bookFormats, bookStates, checkBookFile, displayPercent, form
 import {createReader} from './book-reader.js';
 
 const readerSettings = 'dev-workbench.reader-settings';
-const themes = {paper: '纸色', light: '浅色', dark: '深色'};
+const themes = {paper: '米白', light: '纯白', dark: '深色'};
 const encodings = {auto: '自动识别', 'utf-8': 'UTF-8', gb18030: 'GB18030 / GBK', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE'};
-const schemes = ['clay', 'forest', 'ink', 'ochre', 'berry', 'sage'];
 
 const options = (values, selected) => Object.entries(values).map(([key, label]) => `<option value="${e(key)}"${String(selected) === key ? ' selected' : ''}>${e(label)}</option>`).join('');
 const button = (text, name, glyph, attrs = {}) => action(text, `shelf-${name}`, glyph, attrs).replace('data-action', 'data-shelf-action');
@@ -17,9 +16,10 @@ function loadSettings() {
   try { saved = JSON.parse(localStorage.getItem(readerSettings)); } catch { /* Use defaults in a fresh session. */ }
   return {
     theme: Object.hasOwn(themes, saved?.theme) ? saved.theme : 'paper',
-    size: [16, 18, 20, 22, 24, 28, 32].includes(saved?.size) ? saved.size : 20,
+    size: [16, 18, 20, 22, 24, 28, 32].includes(saved?.size) ? saved.size : 18,
     zoom: [0.75, 1, 1.25, 1.5, 2].includes(saved?.zoom) ? saved.zoom : 1,
     encoding: Object.hasOwn(encodings, saved?.encoding) ? saved.encoding : 'auto',
+    pdfMode: saved?.pdfMode === 'layout' ? 'layout' : 'text',
   };
 }
 
@@ -96,10 +96,9 @@ class WorkbenchBooks extends HTMLElement {
   renderShelf(message = '') {
     this.revokeCovers();
     const recent = [...this.#books].sort((a, b) => b.lastRead - a.lastRead).find(book => book.lastRead && (book.format !== 'kfx' || book.readingFormat));
-    const features = recent ? `<div class="shelf-spotlight-copy"><span class="shelf-kicker">上次阅读</span><h2>${e(recent.title)}</h2>${recent.author ? `<p>${e(recent.author)}</p>` : ''}<div class="shelf-resume-actions">${button('继续阅读', 'open', 'book', {key: recent.id, cls: 'shelf-primary'})}<span>进度 ${displayPercent(recent.progress)}%</span></div></div>${this.cover(recent, 'shelf-feature-cover')}`
-      : `<div class="shelf-spotlight-copy"><h2>把书放进书库</h2><p>导入 EPUB、PDF、MOBI、AZW3、KFX 或 TXT。阅读位置会自动保存。</p>${button('选择电子书', 'pick', 'folder', {cls: 'shelf-primary'})}</div><div class="shelf-decoration" aria-hidden="true"><i></i><i></i><i></i></div>`;
-    this.innerHTML = `<section class="shelf-page"><div class="shelf-heading"><div><h1>书库</h1><p>在当前浏览器收藏电子书、继续阅读。</p></div>${button('导入电子书', 'pick', 'plus', {cls: 'shelf-primary'})}</div>
-      <div class="shelf-spotlight">${features}</div>
+    const resume = recent ? `<section class="shelf-resume" aria-label="上次阅读"><div><span>上次阅读 · ${displayPercent(recent.progress)}%</span><h2>${e(recent.title)}</h2></div>${button('继续阅读', 'open', null, {key: recent.id})}</section>` : '';
+    this.innerHTML = `<section class="shelf-page"><div class="shelf-heading"><h1>书库</h1>${button('导入电子书', 'pick', 'plus', {cls: 'shelf-primary'})}</div>
+      ${resume}
       <div class="shelf-collection-heading"><h2>我的藏书</h2><span id="shelf-count">${this.#books.length} 本</span></div>
       <div class="shelf-toolbar"><label class="shelf-search">${icon('search')}<input id="shelf-search" value="${e(this.#query)}" type="search" placeholder="搜索书名、作者或格式" aria-label="搜索书库"></label>
       <label class="shelf-select"><span>状态</span><select id="shelf-status">${options({'': '全部', ...bookStates}, this.#filter)}</select></label><label class="shelf-select"><span>排序</span><select id="shelf-sort">${options({recent: '最近阅读', added: '最近导入', title: '书名'}, this.#sort)}</select></label></div>
@@ -115,17 +114,16 @@ class WorkbenchBooks extends HTMLElement {
     this.querySelector('#shelf-count').textContent = `${filtered.length} 本`;
     list.innerHTML = filtered.map(book => `<article class="shelf-card"><button type="button" class="shelf-open" data-shelf-action="shelf-open" data-id="${book.id}" aria-label="${e(`打开 ${book.title}`)}">${this.cover(book)}<span class="shelf-card-title">${e(book.title)}</span><span class="shelf-card-author">${e(book.author || bookFormats[book.format])}</span></button>
       <div class="shelf-card-extra"><span>${book.format === 'kfx' && !book.readingFormat ? '待添加阅读版' : `${bookStates[book.state]}${book.progress ? ` · ${displayPercent(book.progress)}%` : ''}`}</span>${iconAction(`管理 ${book.title}`, 'detail', 'more', {key: book.id, cls: 'subtle compact'})}</div></article>`).join('');
-    if (!filtered.length) list.innerHTML = `<div class="shelf-empty">${icon('book')}<strong>${this.#loading ? '正在加载书库' : this.#books.length ? '没有匹配的书籍' : '书库还是空的'}</strong>${!this.#loading && !this.#books.length ? '<p>选择本地电子书即可开始阅读。</p>' : ''}</div>`;
+    if (!filtered.length) list.innerHTML = `<div class="shelf-empty"><strong>${this.#loading ? '正在加载书库' : this.#books.length ? '没有匹配的书籍' : '还没有导入书籍'}</strong>${!this.#loading && !this.#books.length ? '<p>支持导入 EPUB、PDF、MOBI、AZW3、KFX 和 TXT。</p>' : ''}</div>`;
   }
 
-  cover(book, additional = '') {
+  cover(book) {
     let url = this.#covers.get(book.id);
     if (book.cover && !url) {
       url = URL.createObjectURL(book.cover);
       this.#covers.set(book.id, url);
     }
-    const scheme = schemes[(book.title.codePointAt(0) || 0) % schemes.length];
-    return `<span class="shelf-cover ${scheme} ${additional}">${url ? `<img src="${e(url)}" alt="" loading="lazy">` : `<span class="shelf-cover-label">${bookFormats[book.format]}</span><span class="shelf-cover-title">${e(book.title)}</span>${book.author ? `<span class="shelf-cover-author">${e(book.author)}</span>` : ''}`}</span>`;
+    return `<span class="shelf-cover" aria-hidden="true">${url ? `<img src="${e(url)}" alt="" loading="lazy">` : `<span class="shelf-cover-label">${bookFormats[book.format]}</span><span class="shelf-cover-title">${e(book.title)}</span>`}</span>`;
   }
 
   revokeCovers() {
@@ -236,6 +234,7 @@ class WorkbenchBooks extends HTMLElement {
       if (name === 'shelf-back') { this.closeReader(); await this.refresh(); }
       if (name === 'shelf-prev') await this.turn(-1);
       if (name === 'shelf-next') await this.turn(1);
+      if (name === 'shelf-recognize') await this.#session?.recognize?.();
       if (name === 'shelf-toc') {
         const item = this.#session?.toc[Number(clicked.dataset.id)];
         if (item) await this.#session.follow(item.href);
@@ -265,7 +264,9 @@ class WorkbenchBooks extends HTMLElement {
       if (input.dataset.readerSetting) {
         const key = input.dataset.readerSetting;
         this.#settings = {...this.#settings, [key]: ['size', 'zoom'].includes(key) ? Number(input.value) : input.value};
-        this.querySelector('.reading-pane').dataset.theme = this.#settings.theme;
+        const pane = this.querySelector('.reading-pane');
+        pane.dataset.theme = this.#settings.theme;
+        if (key === 'pdfMode') pane.dataset.pdfMode = this.#settings.pdfMode;
         try { localStorage.setItem(readerSettings, JSON.stringify(this.#settings)); } catch { /* The settings still apply in this session. */ }
         await this.#session?.style(this.#settings);
       }
@@ -275,8 +276,12 @@ class WorkbenchBooks extends HTMLElement {
   renderReader(book, format) {
     const pdf = format === 'pdf';
     const pref = `<label class="reader-select"><span>主题</span><select data-reader-setting="theme">${options(themes, this.#settings.theme)}</select></label>`;
-    this.innerHTML = `<article class="reading-pane" data-theme="${e(this.#settings.theme)}"><header class="reader-header">${button('返回书库', 'back', 'left', {cls: 'reader-back'})}<div class="reader-heading"><h1>${e(book.title)}</h1><p>${e(book.author || bookFormats[format])}</p></div><div class="reader-preferences">${pref}${pdf ? `<label class="reader-select"><span>缩放</span><select data-reader-setting="zoom">${options({0.75: '75%', 1: '100%', 1.25: '125%', 1.5: '150%', 2: '200%'}, this.#settings.zoom)}</select></label>` : `<label class="reader-select"><span>字号</span><select data-reader-setting="size">${options({16: '16 px', 18: '18 px', 20: '20 px', 22: '22 px', 24: '24 px', 28: '28 px', 32: '32 px'}, this.#settings.size)}</select></label>`}${format === 'txt' ? `<label class="reader-select"><span>编码</span><select data-reader-setting="encoding">${options(encodings, this.#settings.encoding)}</select></label>` : ''}</div></header>
-      <div class="reader-body"><details class="reader-outline" hidden><summary>${icon('list')}目录</summary><div class="reader-toc-list"></div></details><div class="reader-stage" aria-label="书籍正文"><p class="reader-loading" role="status">正在打开书籍…</p></div></div>
+    const font = `<label class="reader-select${pdf ? ' pdf-control pdf-text-only' : ''}"><span>字号</span><select data-reader-setting="size">${options({16: '16 px', 18: '18 px', 20: '20 px', 22: '22 px', 24: '24 px', 28: '28 px', 32: '32 px'}, this.#settings.size)}</select></label>`;
+    const pdfView = pdf ? `<label class="reader-select pdf-control"><span>视图</span><select data-reader-setting="pdfMode">${options({text: '文本', layout: '原页'}, this.#settings.pdfMode)}</select></label><label class="reader-select pdf-control pdf-layout-only"><span>缩放</span><select data-reader-setting="zoom">${options({0.75: '75%', 1: '100%', 1.25: '125%', 1.5: '150%', 2: '200%'}, this.#settings.zoom)}</select></label>` : '';
+    const encoding = format === 'txt' ? `<label class="reader-select"><span>编码</span><select data-reader-setting="encoding">${options(encodings, this.#settings.encoding)}</select></label>` : '';
+    const recognize = pdf ? button('识别本页', 'recognize', null, {cls: 'pdf-control pdf-text-only', attrs: 'disabled'}) : '';
+    this.innerHTML = `<article class="reading-pane" data-theme="${e(this.#settings.theme)}"${pdf ? ` data-pdf-mode="${e(this.#settings.pdfMode)}"` : ''}><header class="reader-header">${button('返回书库', 'back', 'left', {cls: 'reader-back'})}<div class="reader-heading"><h1>${e(book.title)}</h1><p>${e(book.author || bookFormats[format])}</p></div><details class="reader-outline" hidden><summary>${icon('list')}目录</summary><div class="reader-toc-list"></div></details><div class="reader-preferences">${pref}${pdfView}${font}${encoding}${recognize}</div></header>
+      <div class="reader-body"><div class="reader-stage" aria-label="书籍正文"><p class="reader-loading" role="status">正在打开书籍…</p></div></div>
       <footer class="reader-footer"><div class="reader-paging">${button('上一节', 'prev', 'left', {attrs: 'disabled'})}${button('下一节', 'next', 'right', {attrs: 'disabled'})}</div><div class="reader-tracker"><progress value="0" max="1" aria-label="阅读进度"></progress><span class="reader-fraction">0%</span></div><label class="reader-jump"><span>${pdf ? '页' : '节'}</span><input type="number" id="reader-goto" min="1" aria-label="跳到页或章节" disabled><span class="reader-total"></span></label></footer><p class="reader-message" role="status" hidden></p></article>`;
   }
 
@@ -304,7 +309,12 @@ class WorkbenchBooks extends HTMLElement {
         metadata: meta => { if (!abort.signal.aborted) void this.applyMetadata(meta, book); },
         keyboard: this.#keyboard,
         error: error => { if (!abort.signal.aborted) this.reportError(error); },
-        layout: status => { if (!abort.signal.aborted) { this.#readerStatus = status || ''; this.readerControls(true); } },
+        layout: status => {
+          if (abort.signal.aborted) return;
+          if (status !== undefined) this.readerMessage(status);
+          this.readerControls(true);
+        },
+        status: message => { if (!abort.signal.aborted) this.readerMessage(message); },
       }, abort.signal);
       await this.#session.start(book.location);
       if (!abort.signal.aborted) {
@@ -366,15 +376,18 @@ class WorkbenchBooks extends HTMLElement {
     const next = this.querySelector('[data-shelf-action=shelf-next]');
     previous.disabled = !count || this.#position <= 0;
     next.disabled = !count || this.#position >= count - 1;
+    const ocr = this.querySelector('[data-shelf-action=shelf-recognize]');
+    if (ocr) {
+      ocr.disabled = !page || !count || this.#session.recognizing === true;
+      this.querySelector('.reading-pane').dataset.pdfMode = page ? this.#settings.pdfMode : 'native';
+    }
     if (build) {
       previous.innerHTML = `${icon('left')}${page ? '上一页' : '上一节'}`;
       next.innerHTML = `${icon('right')}${page ? '下一页' : '下一节'}`;
       const toc = this.#session.toc;
       this.querySelector('.reader-outline').hidden = !toc.length;
       this.querySelector('.reader-toc-list').innerHTML = toc.map(({label, level}, index) => `<button type="button" data-shelf-action="shelf-toc" data-id="${index}" style="--depth:${level}">${e(label)}</button>`).join('');
-      const message = this.querySelector('.reader-message');
-      message.hidden = !this.#readerStatus;
-      message.textContent = this.#readerStatus;
+      this.readerMessage(this.#readerStatus);
     }
     const jump = this.querySelector('#reader-goto');
     jump.disabled = !count;
@@ -383,6 +396,15 @@ class WorkbenchBooks extends HTMLElement {
     this.querySelector('.reader-total').textContent = count ? `/ ${count}` : '';
     this.querySelector('progress').value = this.#current.progress;
     this.querySelector('.reader-fraction').textContent = `${displayPercent(this.#current.progress)}%`;
+  }
+
+  readerMessage(text) {
+    this.#readerStatus = text;
+    const message = this.querySelector('.reader-message');
+    if (message) {
+      message.hidden = !text;
+      if (message.textContent !== text) message.textContent = text;
+    }
   }
 
   async jump(index) {
