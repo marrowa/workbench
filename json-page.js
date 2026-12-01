@@ -5,6 +5,7 @@ const SAMPLE = `[INFO] onMessage <= ${JSON.stringify({ok: true, body: JSON.strin
 const indentations = {'2': '  ', '4': '    ', tab: '\t'};
 const paneMinimum = {width: 264, height: 242};
 const gutter = 10;
+const twoColumnWidth = 2 * paneMinimum.width + gutter + 24;
 
 const command = (label, name, glyph, options) => action(label, name, glyph, options).replace('data-action', 'data-json-action');
 const iconCommand = (label, name, glyph, options) => iconButton(label, name, glyph, options).replace('data-action', 'data-json-action');
@@ -24,6 +25,8 @@ function formatMessage(result) {
 export class WorkbenchJson extends HTMLElement {
   #nextNumber = 1;
   #drag = null;
+  #defaultSplit;
+  #resizeObserver = new ResizeObserver(() => this.#adaptDefaultSplit());
 
   constructor() {
     super();
@@ -42,19 +45,46 @@ export class WorkbenchJson extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this.firstElementChild) return;
-    this.innerHTML = `${heading('JSON 格式化', '在各窗格粘贴 JSON 或日志。用「左右」或「上下」拆分，拖动分隔条调整大小。')}
-      <section class="json-workbench" aria-label="JSON 窗格">
-        <div class="json-workspace"><div class="json-layout"></div></div>
-        <p class="json-private">${icon('terminal')}内容在当前页面处理，刷新后会清空。</p>
-      </section>`;
-    const first = this.#newPane();
-    this.querySelector('.json-layout').append(first);
-    this.#split(first, this.clientWidth >= 620 ? 'columns' : 'rows', false);
+    if (!this.firstElementChild) {
+      this.innerHTML = `${heading('JSON 格式化', '在各窗格粘贴 JSON 或日志。用「左右」或「上下」拆分，拖动分隔条调整大小。')}
+        <section class="json-workbench" aria-label="JSON 窗格">
+          <div class="json-workspace"><div class="json-layout"></div></div>
+          <p class="json-private">${icon('terminal')}内容在当前页面处理，刷新后会清空。</p>
+        </section>`;
+      const first = this.#newPane();
+      this.querySelector('.json-layout').append(first);
+      this.#defaultSplit = this.#split(first, this.#defaultAxis(), false);
+    }
+    if (this.#defaultSplit) this.#resizeObserver.observe(this);
   }
 
   disconnectedCallback() {
+    this.#resizeObserver.disconnect();
     this.#stopResize();
+  }
+
+  #defaultAxis() {
+    return this.clientWidth >= twoColumnWidth ? 'columns' : 'rows';
+  }
+
+  #setAxis(split, axis) {
+    split.dataset.axis = axis;
+    const divider = split.children[1];
+    divider.setAttribute('aria-label', axis === 'columns' ? '调整左右窗格宽度' : '调整上下窗格高度');
+    divider.setAttribute('aria-orientation', axis === 'columns' ? 'vertical' : 'horizontal');
+  }
+
+  #adaptDefaultSplit() {
+    const axis = this.#defaultAxis();
+    if (!this.#defaultSplit || this.#defaultSplit.dataset.axis === axis) return;
+    this.#stopResize();
+    this.#setAxis(this.#defaultSplit, axis);
+    this.#updateLayout();
+  }
+
+  #keepSplitDirection() {
+    this.#defaultSplit = null;
+    this.#resizeObserver.disconnect();
   }
 
   #newPane() {
@@ -88,27 +118,30 @@ export class WorkbenchJson extends HTMLElement {
   #split(pane, axis, focus = true) {
     const split = document.createElement('div');
     split.className = 'json-split';
-    split.dataset.axis = axis;
     const divider = document.createElement('div');
     divider.className = 'json-divider';
     divider.tabIndex = 0;
     divider.setAttribute('role', 'separator');
-    divider.setAttribute('aria-label', axis === 'columns' ? '调整左右窗格宽度' : '调整上下窗格高度');
-    divider.setAttribute('aria-orientation', axis === 'columns' ? 'vertical' : 'horizontal');
     divider.setAttribute('aria-valuemin', '0');
     divider.setAttribute('aria-valuemax', '100');
     divider.setAttribute('aria-valuenow', '50');
     const added = this.#newPane();
     pane.replaceWith(split);
     split.append(pane, divider, added);
+    this.#setAxis(split, axis);
     this.#updateLayout();
-    if (focus) added.querySelector('textarea').focus();
+    if (focus) {
+      this.#keepSplitDirection();
+      added.querySelector('textarea').focus();
+    }
+    return split;
   }
 
   #close(pane) {
     const parent = pane.parentElement;
     if (!parent.matches('.json-split')) return;
     if (pane.querySelector('textarea').value && !window.confirm('关闭后会清空此窗格的内容。确定关闭吗？')) return;
+    this.#keepSplitDirection();
     const sibling = parent.firstElementChild === pane ? parent.lastElementChild : parent.firstElementChild;
     parent.replaceWith(sibling);
     this.#updateLayout();
