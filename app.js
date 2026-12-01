@@ -1,18 +1,19 @@
 import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, periods, priorities, reminderKey, statuses, stepPeriod, taskOrder, upcoming, versionMatches} from './model.js';
 import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, icon, iconButton, mobileNav, releasePage, sidebar, topbar, visibleBoards} from './views.js';
 import {refsFromDirectory, refsFromFiles} from './git.js';
-import {copyJson, createJsonState, fillJson, formatJsonInput, jsonPage, onJsonInput} from './json-page.js';
 import {mergeBackup, readBackup, writeBackup} from './backup.js';
 import './books-page.js';
+import './json-page.js';
 
 const STORE = 'dev-workbench-v1';
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
 const toasts = document.querySelector('#toasts');
 const fallback = document.querySelector('#directory-fallback');
-const views = {boards: boardPage, releases: releasePage, completed: completedPage, json: jsonPage, books: () => '<workbench-books></workbench-books>'};
-const ui = {view: 'boards', date: dateKey(), period: 'week', allDates: false, completedFilter: '', completedScope: null, json: createJsonState()};
+const views = {boards: boardPage, releases: releasePage, completed: completedPage, books: () => '<workbench-books></workbench-books>'};
+const ui = {view: 'boards', date: dateKey(), period: 'week', allDates: false, completedFilter: '', completedScope: null};
 let state = load();
+let jsonWorkspace;
 let onSubmit = null;
 let onInput = null;
 let worker = null;
@@ -52,8 +53,14 @@ function render() {
   const left = scroll?.scrollLeft || 0;
   document.querySelector('#sidebar').innerHTML = sidebar(ui.view, state);
   document.querySelector('#topbar').innerHTML = topbar(ui.view, state);
-  if (ui.view === 'books' && main.querySelector('workbench-books')) {
+  if ((ui.view === 'books' && main.querySelector('workbench-books')) || (ui.view === 'json' && jsonWorkspace?.parentElement === main)) {
     main.querySelector('.mobile-nav').outerHTML = mobileNav(ui.view, state);
+    return;
+  }
+  if (ui.view === 'json') {
+    main.innerHTML = mobileNav(ui.view, state);
+    jsonWorkspace ??= document.createElement('workbench-json');
+    main.append(jsonWorkspace);
     return;
   }
   main.innerHTML = mobileNav(ui.view, state) + views[ui.view](state, ui);
@@ -521,10 +528,6 @@ const actions = {
   import: () => importDialog(),
   'pick-git': () => void pickDirectory(),
   'check-import': key => dialog.querySelectorAll('input[name=branch]').forEach(input => { input.checked = key === 'all'; }),
-  'json-format': () => formatJsonInput(ui.json),
-  'json-example': () => fillJson(ui.json, true),
-  'json-clear': () => fillJson(ui.json),
-  'json-copy': () => void copyJson(ui.json, toast),
   'close-dialog': () => dialog.close(),
   'close-toast': (_key, button) => button.closest('.toast').remove(),
 };
@@ -551,20 +554,11 @@ dialog.addEventListener('submit', event => {
 });
 dialog.addEventListener('input', event => onInput?.(event));
 document.addEventListener('input', event => {
-  if (event.target.id === 'json-input') onJsonInput(ui.json, event.target);
   if (event.target.id !== 'completed-filter') return;
   ui.completedFilter = event.target.value;
   document.querySelector('#completed-rows').innerHTML = completedRows(state, ui.completedFilter, ui.completedScope);
 });
 document.addEventListener('change', event => {
-  if (event.target.id === 'json-indent') {
-    ui.json.indent = event.target.value;
-    if (ui.json.output) formatJsonInput(ui.json);
-  }
-  if (event.target.id === 'json-expand') {
-    ui.json.expand = event.target.checked;
-    if (ui.json.output) formatJsonInput(ui.json);
-  }
   if (event.target.id === 'panel-order') {
     state.settings.panelOrder = event.target.value;
     commit();
@@ -576,10 +570,6 @@ fallback.addEventListener('change', async () => {
   fallback.value = '';
 });
 document.addEventListener('keydown', event => {
-  if (event.target.id === 'json-input' && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-    event.preventDefault();
-    formatJsonInput(ui.json);
-  }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     searchDialog();
