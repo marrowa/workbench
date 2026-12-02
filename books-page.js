@@ -57,6 +57,9 @@ class WorkbenchBooks extends HTMLElement {
   #pending = null;
   #timer = null;
   #readerStatus = '';
+  #pane = null;
+  #mini = null;
+  #readerSize = null;
 
   connectedCallback() {
     this.renderShelf();
@@ -113,7 +116,7 @@ class WorkbenchBooks extends HTMLElement {
     const filtered = sortBooks(this.#books, this.#sort, this.#query, this.#filter);
     this.querySelector('#shelf-count').textContent = `${filtered.length} 本`;
     list.innerHTML = filtered.map(book => `<article class="shelf-card"><button type="button" class="shelf-open" data-shelf-action="shelf-open" data-id="${book.id}" aria-label="${e(`打开 ${book.title}`)}">${this.cover(book)}<span class="shelf-card-title">${e(book.title)}</span><span class="shelf-card-author">${e(book.author || bookFormats[book.format])}</span></button>
-      <div class="shelf-card-extra"><span>${book.format === 'kfx' && !book.readingFormat ? '待添加阅读版' : `${bookStates[book.state]}${book.progress ? ` · ${displayPercent(book.progress)}%` : ''}`}</span>${iconAction(`管理 ${book.title}`, 'detail', 'more', {key: book.id, cls: 'subtle compact'})}</div></article>`).join('');
+      <div class="shelf-card-extra"><span>${book.format === 'kfx' && !book.readingFormat ? '待添加阅读版' : `${bookStates[book.state]}${book.progress ? ` · ${displayPercent(book.progress)}%` : ''}`}</span><div class="shelf-card-actions">${iconAction(`管理 ${book.title}`, 'detail', 'more', {key: book.id, cls: 'subtle compact'})}${iconAction(`删除 ${book.title}`, 'confirm-delete', 'trash', {key: book.id, cls: 'subtle compact shelf-delete'})}</div></div></article>`).join('');
     if (!filtered.length) list.innerHTML = `<div class="shelf-empty"><strong>${this.#loading ? '正在加载书库' : this.#books.length ? '没有匹配的书籍' : '还没有导入书籍'}</strong>${!this.#loading && !this.#books.length ? '<p>支持导入 EPUB、PDF、MOBI、AZW3、KFX 和 TXT。</p>' : ''}</div>`;
   }
 
@@ -217,7 +220,7 @@ class WorkbenchBooks extends HTMLElement {
 
   #click = async event => {
     const clicked = event.target.closest('[data-shelf-action]');
-    if (!clicked || !this.contains(clicked)) return;
+    if (!clicked || (!this.contains(clicked) && !this.#pane?.contains(clicked))) return;
     const name = clicked.dataset.shelfAction;
     const book = this.#books.find(item => item.id === clicked.dataset.id);
     try {
@@ -230,15 +233,19 @@ class WorkbenchBooks extends HTMLElement {
         if (!blob) throw new Error('原文件已不可用。');
         setupDownload(blob, book.filename);
       }
-      if (name === 'shelf-confirm-delete' && book) this.dialog('删除书籍', `<p>从当前书库删除《${e(book.title)}》和这本书的阅读进度？</p><form class="dialog-form" data-form="delete" data-id="${book.id}"><p class="form-error" role="alert" hidden></p><div class="dialog-actions">${button('取消', 'dismiss') }<button type="submit" class="button danger">删除书籍</button></div></form>`);
+      if (name === 'shelf-confirm-delete' && book) this.dialog('删除书籍', `<p>从当前书库删除《${e(book.title)}》和这本书的阅读进度？</p><form class="dialog-form" data-form="delete" data-id="${book.id}"><p class="form-error" role="alert" hidden></p><div class="dialog-actions">${button('取消', 'dismiss', null, {attrs: 'autofocus'})}<button type="submit" class="button danger">删除书籍</button></div></form>`);
       if (name === 'shelf-back') { this.closeReader(); await this.refresh(); }
+      if (name === 'shelf-mini') await this.openMini();
+      if (name === 'shelf-dock') this.#mini?.close();
       if (name === 'shelf-prev') await this.turn(-1);
       if (name === 'shelf-next') await this.turn(1);
+      if (name === 'shelf-page-prev') await this.turnPage(-1);
+      if (name === 'shelf-page-next') await this.turnPage(1);
       if (name === 'shelf-recognize') await this.#session?.recognize?.();
       if (name === 'shelf-toc') {
         const item = this.#session?.toc[Number(clicked.dataset.id)];
         if (item) await this.#session.follow(item.href);
-        const outline = this.querySelector('.reader-outline');
+        const outline = this.#pane?.querySelector('.reader-outline');
         if (outline) outline.open = false;
       }
     } catch (error) { this.reportError(error); }
@@ -264,7 +271,7 @@ class WorkbenchBooks extends HTMLElement {
       if (input.dataset.readerSetting) {
         const key = input.dataset.readerSetting;
         this.#settings = {...this.#settings, [key]: ['size', 'zoom'].includes(key) ? Number(input.value) : input.value};
-        const pane = this.querySelector('.reading-pane');
+        const pane = this.#pane;
         pane.dataset.theme = this.#settings.theme;
         if (key === 'pdfMode') pane.dataset.pdfMode = this.#settings.pdfMode;
         try { localStorage.setItem(readerSettings, JSON.stringify(this.#settings)); } catch { /* The settings still apply in this session. */ }
@@ -280,8 +287,8 @@ class WorkbenchBooks extends HTMLElement {
     const pdfView = pdf ? `<label class="reader-select pdf-control"><span>视图</span><select data-reader-setting="pdfMode">${options({text: '文本', layout: '原页'}, this.#settings.pdfMode)}</select></label><label class="reader-select pdf-control pdf-layout-only"><span>缩放</span><select data-reader-setting="zoom">${options({0.75: '75%', 1: '100%', 1.25: '125%', 1.5: '150%', 2: '200%'}, this.#settings.zoom)}</select></label>` : '';
     const encoding = format === 'txt' ? `<label class="reader-select"><span>编码</span><select data-reader-setting="encoding">${options(encodings, this.#settings.encoding)}</select></label>` : '';
     const recognize = pdf ? button('识别本页', 'recognize', null, {cls: 'pdf-control pdf-text-only', attrs: 'disabled'}) : '';
-    this.innerHTML = `<article class="reading-pane" data-theme="${e(this.#settings.theme)}"${pdf ? ` data-pdf-mode="${e(this.#settings.pdfMode)}"` : ''}><header class="reader-header">${button('返回书库', 'back', 'left', {cls: 'reader-back'})}<div class="reader-heading"><h1>${e(book.title)}</h1><p>${e(book.author || bookFormats[format])}</p></div><details class="reader-outline" hidden><summary>${icon('list')}目录</summary><div class="reader-toc-list"></div></details><div class="reader-preferences">${pref}${pdfView}${font}${encoding}${recognize}</div></header>
-      <div class="reader-body"><div class="reader-stage" aria-label="书籍正文"><p class="reader-loading" role="status">正在打开书籍…</p></div></div>
+    this.innerHTML = `<article class="reading-pane" data-theme="${e(this.#settings.theme)}"${pdf ? ` data-pdf-mode="${e(this.#settings.pdfMode)}"` : ''}><header class="reader-header">${button('返回书库', 'back', 'left', {cls: 'reader-back'})}<div class="reader-heading"><h1>${e(book.title)}</h1><p>${e(book.author || bookFormats[format])}</p></div>${button('阅读小窗', 'mini', null, {cls: 'reader-mini-open', attrs: 'disabled'})}${button('返回网页', 'dock', null, {cls: 'reader-mini-dock', attrs: 'hidden'})}<details class="reader-outline" hidden><summary>${icon('list')}目录</summary><div class="reader-toc-list"></div></details><div class="reader-preferences">${pref}${pdfView}${font}${encoding}${recognize}</div></header>
+      <div class="reader-body">${iconAction('左侧翻页：上一页', 'page-prev', 'left', {cls: 'reader-edge', attrs: 'disabled'})}<div class="reader-stage" aria-label="书籍正文"><p class="reader-loading" role="status">正在打开书籍…</p></div>${iconAction('右侧翻页：下一页', 'page-next', 'right', {cls: 'reader-edge', attrs: 'disabled'})}</div>
       <footer class="reader-footer"><div class="reader-paging">${button('上一节', 'prev', 'left', {attrs: 'disabled'})}${button('下一节', 'next', 'right', {attrs: 'disabled'})}</div><div class="reader-tracker"><progress value="0" max="1" aria-label="阅读进度"></progress><span class="reader-fraction">0%</span></div><label class="reader-jump"><span>${pdf ? '页' : '节'}</span><input type="number" id="reader-goto" min="1" aria-label="跳到页或章节" disabled><span class="reader-total"></span></label></footer><p class="reader-message" role="status" hidden></p></article>`;
   }
 
@@ -295,14 +302,16 @@ class WorkbenchBooks extends HTMLElement {
     this.#position = book.location?.index || 0;
     const format = book.readingFormat || book.format;
     this.renderReader(book, format);
-    const pane = this.querySelector('.reading-pane');
+    const pane = this.#pane = this.querySelector('.reading-pane');
+    const stage = pane.querySelector('.reader-stage');
+    this.#readerSize = new ResizeObserver(() => this.readerControls());
+    this.#readerSize.observe(stage);
     pane.querySelector('button').focus({preventScroll: true});
     try {
       const blob = await getBookFile(book.id, Boolean(book.readingFormat));
       if (abort.signal.aborted) return;
       if (!blob) throw new Error('文件已不可用，请重新导入。');
       const file = blob instanceof File ? blob : new File([blob], book.readingFilename || book.filename);
-      const stage = this.querySelector('.reader-stage');
       this.#session = createReader(file, format, stage, {
         settings: this.#settings,
         position: values => { if (!abort.signal.aborted) this.track(values); },
@@ -322,13 +331,14 @@ class WorkbenchBooks extends HTMLElement {
         if (this.#session.kind === 'native-pdf') {
           this.track({index: book.location?.index || 0, fraction: 0, progress: book.progress});
         }
+        pane.querySelector('.reader-mini-open').disabled = false;
       }
     } catch (error) {
       if (!abort.signal.aborted) {
         const placeholder = document.createElement('p');
         placeholder.className = 'reader-loading';
         placeholder.textContent = `这本书无法打开。${loadError(error)}`;
-        this.querySelector('.reader-stage').replaceChildren(placeholder);
+        stage.replaceChildren(placeholder);
       }
     }
   }
@@ -343,8 +353,8 @@ class WorkbenchBooks extends HTMLElement {
       await updateBook(book.id, changes);
       if (this.#current?.id === book.id) {
         Object.assign(this.#current, changes);
-        this.querySelector('.reader-heading h1').textContent = this.#current.title;
-        this.querySelector('.reader-heading p').textContent = this.#current.author || bookFormats[book.readingFormat || book.format];
+        this.#pane.querySelector('.reader-heading h1').textContent = this.#current.title;
+        this.#pane.querySelector('.reader-heading p').textContent = this.#current.author || bookFormats[book.readingFormat || book.format];
       }
     } catch { /* Keep the reading session usable when cover storage is full. */ }
   }
@@ -370,37 +380,41 @@ class WorkbenchBooks extends HTMLElement {
 
   readerControls(build = false) {
     if (!this.#session || !this.#current) return;
+    const pane = this.#pane;
     const count = this.#session.count;
     const page = this.#session.kind === 'pdf';
-    const previous = this.querySelector('[data-shelf-action=shelf-prev]');
-    const next = this.querySelector('[data-shelf-action=shelf-next]');
+    const previous = pane.querySelector('[data-shelf-action=shelf-prev]');
+    const next = pane.querySelector('[data-shelf-action=shelf-next]');
     previous.disabled = !count || this.#position <= 0;
     next.disabled = !count || this.#position >= count - 1;
-    const ocr = this.querySelector('[data-shelf-action=shelf-recognize]');
+    const scroll = this.chapterScroll();
+    pane.querySelector('[data-shelf-action=shelf-page-prev]').disabled = previous.disabled && !this.canScrollPage(scroll, -1);
+    pane.querySelector('[data-shelf-action=shelf-page-next]').disabled = next.disabled && !this.canScrollPage(scroll, 1);
+    const ocr = pane.querySelector('[data-shelf-action=shelf-recognize]');
     if (ocr) {
       ocr.disabled = !page || !count || this.#session.recognizing === true;
-      this.querySelector('.reading-pane').dataset.pdfMode = page ? this.#settings.pdfMode : 'native';
+      pane.dataset.pdfMode = page ? this.#settings.pdfMode : 'native';
     }
     if (build) {
       previous.innerHTML = `${icon('left')}${page ? '上一页' : '上一节'}`;
       next.innerHTML = `${icon('right')}${page ? '下一页' : '下一节'}`;
       const toc = this.#session.toc;
-      this.querySelector('.reader-outline').hidden = !toc.length;
-      this.querySelector('.reader-toc-list').innerHTML = toc.map(({label, level}, index) => `<button type="button" data-shelf-action="shelf-toc" data-id="${index}" style="--depth:${level}">${e(label)}</button>`).join('');
+      pane.querySelector('.reader-outline').hidden = !toc.length;
+      pane.querySelector('.reader-toc-list').innerHTML = toc.map(({label, level}, index) => `<button type="button" data-shelf-action="shelf-toc" data-id="${index}" style="--depth:${level}">${e(label)}</button>`).join('');
       this.readerMessage(this.#readerStatus);
     }
-    const jump = this.querySelector('#reader-goto');
+    const jump = pane.querySelector('#reader-goto');
     jump.disabled = !count;
     jump.max = count;
-    if (document.activeElement !== jump) jump.value = count ? this.#position + 1 : '';
-    this.querySelector('.reader-total').textContent = count ? `/ ${count}` : '';
-    this.querySelector('progress').value = this.#current.progress;
-    this.querySelector('.reader-fraction').textContent = `${displayPercent(this.#current.progress)}%`;
+    if (pane.ownerDocument.activeElement !== jump) jump.value = count ? this.#position + 1 : '';
+    pane.querySelector('.reader-total').textContent = count ? `/ ${count}` : '';
+    pane.querySelector('progress').value = this.#current.progress;
+    pane.querySelector('.reader-fraction').textContent = `${displayPercent(this.#current.progress)}%`;
   }
 
   readerMessage(text) {
     this.#readerStatus = text;
-    const message = this.querySelector('.reader-message');
+    const message = this.#pane?.querySelector('.reader-message');
     if (message) {
       message.hidden = !text;
       if (message.textContent !== text) message.textContent = text;
@@ -417,6 +431,97 @@ class WorkbenchBooks extends HTMLElement {
     if (destination >= 0 && destination < (this.#session?.count || 0)) await this.jump(destination);
   }
 
+  chapterScroll() {
+    if (!this.#session?.count) return null;
+    if (this.#session.kind === 'txt') return this.#pane.querySelector('.reader-scroll');
+    if (this.#session.kind === 'chapter') return this.#pane.querySelector('.reader-book-frame')?.contentDocument?.scrollingElement;
+    return null;
+  }
+
+  canScrollPage(scroll, step) {
+    if (!scroll || !scroll.clientHeight) return false;
+    return step < 0 ? scroll.scrollTop > 1 : scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 1;
+  }
+
+  async turnPage(step) {
+    if (!this.#session?.count) return;
+    const scroll = this.chapterScroll();
+    if (this.canScrollPage(scroll, step)) {
+      scroll.scrollTop += step * Math.max(1, scroll.clientHeight - 32);
+      return;
+    }
+    const destination = this.#position + step;
+    if (destination >= 0 && destination < this.#session.count) {
+      const reflow = this.#session.kind === 'txt' || this.#session.kind === 'chapter';
+      await this.#session.jump(destination, reflow && step < 0 ? 1 : 0);
+    }
+  }
+
+  async openMini() {
+    const pane = this.#pane;
+    const toggle = pane.querySelector('.reader-mini-open');
+    if (this.#mini || toggle.disabled) return;
+    toggle.disabled = true;
+    let mini;
+    try {
+      mini = window.documentPictureInPicture
+        ? await window.documentPictureInPicture.requestWindow({width: 460, height: 620})
+        : window.open('', '_blank', 'popup,width=460,height=620');
+      if (!mini) throw new Error('浏览器拦截了阅读小窗，请允许此站点打开弹窗后重试。');
+      if (pane !== this.#pane || !this.isConnected) { mini.close(); return; }
+
+      const doc = mini.document;
+      doc.documentElement.lang = 'zh-CN';
+      doc.title = '阅读小窗';
+      doc.body.classList.add('reader-mini-window');
+      for (const sheet of document.styleSheets) {
+        const style = doc.createElement('style');
+        style.textContent = Array.from(sheet.cssRules, rule => rule.cssText).join('\n');
+        doc.head.append(style);
+      }
+      this.#mini = mini;
+      mini.addEventListener('pagehide', () => this.dockReader(mini), {once: true});
+      pane.addEventListener('click', this.#click);
+      pane.addEventListener('change', this.#change);
+      pane.addEventListener('keydown', this.#keyboard);
+      pane.querySelector('.reader-outline').open = false;
+      this.moveReader(doc.body);
+      this.innerHTML = `<section class="shelf-page reader-mini-placeholder"><h1>正在小窗阅读</h1>${button('返回网页', 'dock')}</section>`;
+      pane.querySelector('.reader-mini-dock').focus({preventScroll: true});
+    } catch (error) {
+      mini?.close();
+      throw error;
+    } finally {
+      toggle.disabled = false;
+    }
+  }
+
+  dockReader(mini) {
+    if (mini !== this.#mini) return;
+    this.#mini = null;
+    const pane = this.#pane;
+    pane.removeEventListener('click', this.#click);
+    pane.removeEventListener('change', this.#change);
+    pane.removeEventListener('keydown', this.#keyboard);
+    if (!this.isConnected) return;
+    this.moveReader(this);
+    pane.querySelector('.reader-mini-open').focus({preventScroll: true});
+  }
+
+  moveReader(destination) {
+    const pane = this.#pane;
+    const scroll = pane.querySelector('.reader-scroll, .reader-pdf-scroll');
+    const fraction = this.#current.location?.fraction || 0;
+    destination.replaceChildren(pane);
+    pane.querySelector('.reader-mini-dock').hidden = !this.#mini;
+    if (scroll?.matches('.reader-pdf-scroll')) {
+      void this.#session.jump(this.#position, fraction).catch(error => this.reportError(error));
+    } else if (scroll) {
+      scroll.scrollTop = (scroll.scrollHeight - scroll.clientHeight) * fraction;
+    }
+    this.readerControls();
+  }
+
   #keyboard = event => {
     if (!this.#session?.count || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest?.('input,select,textarea,[contenteditable]')) return;
     const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
@@ -429,6 +534,13 @@ class WorkbenchBooks extends HTMLElement {
     this.#flushProgress();
     this.#abort?.abort();
     this.#session?.close();
+    const mini = this.#mini;
+    this.#mini = null;
+    this.#pane?.remove();
+    mini?.close();
+    this.#readerSize?.disconnect();
+    this.#readerSize = null;
+    this.#pane = null;
     this.#abort = null;
     this.#session = null;
     this.#current = null;
@@ -437,7 +549,7 @@ class WorkbenchBooks extends HTMLElement {
 
   reportError(error) {
     if (!this.isConnected) return;
-    const reader = this.querySelector('.reader-message');
+    const reader = this.#pane?.querySelector('.reader-message');
     const dialog = this.querySelector('.shelf-dialog[open] .dialog-body');
     if (reader) { reader.hidden = false; reader.textContent = loadError(error); }
     else if (dialog) {

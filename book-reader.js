@@ -11,7 +11,6 @@ const themes = {
 };
 
 const normalizeIndex = (index, length) => Math.min(length - 1, Math.max(0, Number.isInteger(index) ? index : 0));
-const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 
 function scrollState(element) {
   const distance = element.scrollHeight - element.clientHeight;
@@ -39,9 +38,7 @@ function textReader(file, stage, callbacks, signal) {
   content.className = 'reader-text';
   scroll.append(content);
   stage.replaceChildren(scroll);
-  let restoreVersion = 0;
-  let restoring = false;
-  scroll.addEventListener('scroll', () => { if (!restoring && sections.length) callbacks.position(chapterPosition(position, sections.length, scroll)); });
+  scroll.addEventListener('scroll', () => { if (sections.length) callbacks.position(chapterPosition(position, sections.length, scroll)); });
   const controller = {
     kind: 'txt',
     toc: [],
@@ -50,14 +47,9 @@ function textReader(file, stage, callbacks, signal) {
       if (signal.aborted) return;
       resolveSections();
       position = normalizeIndex(index, sections.length);
-      const version = ++restoreVersion;
-      restoring = true;
       content.textContent = sections[position];
       scroll.scrollTop = 0;
-      await nextFrame();
-      if (signal.aborted || version !== restoreVersion) return;
       restoreScroll(scroll, fraction);
-      restoring = false;
       callbacks.position(chapterPosition(position, sections.length, scroll));
     },
     async style(settings) {
@@ -194,19 +186,26 @@ function packagedReader(file, format, stage, callbacks, signal) {
       next.setAttribute('sandbox', 'allow-same-origin');
       next.referrerPolicy = 'no-referrer';
       next.srcdoc = `<!doctype html><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><style id="workbench-reader-style">${bookStyle(callbacks.settings)}</style><body>${clearActiveContent(chapter)}</body>`;
+      let scrollFraction = fraction;
       next.addEventListener('load', () => {
         if (signal.aborted || sequence !== ticket) return;
         const doc = next.contentDocument;
-        const scroll = doc?.scrollingElement || doc?.documentElement;
-        if (!scroll) return;
+        const scroll = doc?.scrollingElement;
+        const style = doc?.getElementById('workbench-reader-style');
+        if (!scroll || !style) return;
+        style.textContent = bookStyle(callbacks.settings);
         if (anchor) {
           try {
             const target = typeof anchor === 'function' ? anchor(doc) : doc.getElementById(anchor);
             target?.scrollIntoView?.();
           } catch { /* A chapter can still be read when an anchor is unavailable. */ }
-        } else restoreScroll(scroll, fraction);
+          anchor = null;
+        } else restoreScroll(scroll, scrollFraction);
         const report = () => {
-          if (!signal.aborted && sequence === ticket) callbacks.position(chapterPosition(destination, controller.count, scroll));
+          if (signal.aborted || sequence !== ticket || next.contentDocument !== doc) return;
+          const position = chapterPosition(destination, controller.count, scroll);
+          scrollFraction = position.fraction;
+          callbacks.position(position);
         };
         doc.addEventListener('click', event => {
           const href = event.target.closest?.('a, area')?.getAttribute('href');
@@ -219,7 +218,7 @@ function packagedReader(file, format, stage, callbacks, signal) {
         doc.addEventListener('keydown', callbacks.keyboard);
         next.contentWindow.addEventListener('scroll', report, {passive: true});
         report();
-      }, {once: true});
+      });
       stage.replaceChildren(next);
       const old = current;
       current = destination;
@@ -441,7 +440,7 @@ function pdfReader(file, stage, callbacks, signal) {
   }
   async function showLayout(page, pageNumber, fraction, isCurrent) {
     const raw = page.getViewport({scale: 1});
-    const width = Math.min(1040, Math.max(240, stage.clientWidth - 30));
+    const width = Math.min(1040, Math.max(180, stage.clientWidth - 30));
     const scale = width / raw.width * callbacks.settings.zoom;
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const viewport = page.getViewport({scale});
