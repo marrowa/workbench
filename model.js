@@ -32,6 +32,16 @@ export function stepPeriod(key, period, amount) {
   const [start, end] = bounds(key, period);
   return amount < 0 ? shiftDate(start, -1) : shiftDate(end, 1);
 }
+export const weekStart = key => bounds(key, 'week')[0];
+
+export function workweekLabel(monday, year = dateKey().slice(0, 4)) {
+  const friday = shiftDate(monday, 4);
+  const startYear = monday.slice(0, 4);
+  const endYear = friday.slice(0, 4);
+  const start = startYear === year && startYear === endYear ? shortDay(monday) : `${startYear}年${shortDay(monday)}`;
+  const end = startYear === endYear ? shortDay(friday) : `${endYear}年${shortDay(friday)}`;
+  return `${start} – ${end}`;
+}
 export const shortDay = key => `${Number(key.slice(5, 7))}月${Number(key.slice(8, 10))}日`;
 export function periodLabel(key, period) {
   const [start, end] = bounds(key, period);
@@ -103,6 +113,27 @@ export function parseRefText(text) {
 export function normalizeRefs(refs) {
   const sort = values => [...values].sort((a, b) => a.localeCompare(b, 'en', {numeric: true}));
   return {branches: sort(refs.branches), tags: sort(refs.tags).reverse()};
+}
+export const repositoryKey = project => project.trim().toLowerCase();
+
+const versionOrder = new Intl.Collator('en', {numeric: true, sensitivity: 'base'});
+const versionParts = /^v?(\d+(?:\.\d+)*)(?:-([a-z\d.-]+))?(?:\+[a-z\d.-]+)?$/i;
+
+export function compareVersions(a, b) {
+  const left = versionParts.exec(a.trim());
+  const right = versionParts.exec(b.trim());
+  const core = versionOrder.compare(left?.[1] ?? a, right?.[1] ?? b);
+  if (core || !left || !right || left[2] === right[2]) return core;
+  if (!left[2] || !right[2]) return left[2] ? -1 : 1;
+  const aParts = left[2].split('.');
+  const bParts = right[2].split('.');
+  for (let index = 0; index < Math.min(aParts.length, bParts.length); index++) {
+    const an = /^\d+$/.test(aParts[index]);
+    const bn = /^\d+$/.test(bParts[index]);
+    const difference = an !== bn ? (an ? -1 : 1) : versionOrder.compare(aParts[index], bParts[index]);
+    if (difference) return difference;
+  }
+  return aParts.length - bParts.length;
 }
 export function versionMatches(name, version) {
   const normalized = version.replace(/^v(?=\d)/i, '');

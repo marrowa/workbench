@@ -165,11 +165,18 @@ main { max-width: 1560px; margin: 0 auto; padding: 30px clamp(18px, 3.2vw, 45px)
 .release-list { display: grid; gap: 15px; }
 .release-header { display: flex; align-items: center; gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
 .release-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.release-copy h2 { font-size: 1.1rem; display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.release-copy p { color: var(--secondary); margin-top: 5px; font-size: .875rem; white-space: pre-wrap; }
-.release-actions { display: flex; align-items: center; gap: 5px; }
-.version-pill { background: #eeedff; color: var(--purple-dark); border-radius: 5px; font: 600 .84rem ui-monospace, Consolas, monospace; padding: 4px 6px; }
+.release-copy h2 { font-size: 1.1rem; }
+.release-copy p { color: var(--secondary); margin-top: 4px; font-size: .82rem; }
+.release-copy p span { margin-inline: 3px; }
+.release-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.release-version { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: .82rem; color: var(--secondary); }
+.release-version span { white-space: nowrap; }
+.release-version select { width: clamp(120px, 18vw, 250px); min-height: 38px; background-color: #f7f6ff; border-color: #e2dff9; color: var(--purple-dark); font: 600 .85rem ui-monospace, Consolas, monospace; text-overflow: ellipsis; }
+.release-notes { padding: 10px 16px; color: var(--secondary); border-bottom: 1px solid var(--line); font-size: .87rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .release-card .board-empty { margin: 13px; }
+.release-card table { min-width: 510px; }
+.release-card th:first-child { width: 45%; }
+.release-card td:nth-child(2) { overflow-wrap: anywhere; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-spacing: 0; text-align: left; }
 th, td { padding: 12px 14px; border-bottom: 1px solid #edf0f6; vertical-align: middle; font-size: .875rem; }
@@ -181,9 +188,18 @@ td:last-child { white-space: nowrap; }
 .table-link { text-align: left; padding: 0; border: 0; background: transparent; color: var(--ink); font-weight: 680; overflow-wrap: anywhere; }
 .table-link:hover { text-decoration: underline; color: var(--purple-dark); }
 .completed-controls { display: flex; gap: 10px; margin: 0 0 15px; align-items: center; flex-wrap: wrap; }
-.completed-controls input { max-width: 360px; }
+.completed-controls label { position: relative; display: block; width: min(100%, 360px); }
+.completed-controls label .icon { position: absolute; inset: 12px auto auto 12px; z-index: 1; width: 16px; color: var(--secondary); pointer-events: none; }
+.completed-controls input[type='search'] { padding-left: 35px; }
+.completed-week-picker { display: flex; gap: 2px; align-items: center; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: white; }
+.completed-week-picker select { width: auto; max-width: calc(100vw - 115px); border: 0; min-height: 32px; font-weight: 650; font-size: .86rem; }
 .table-shell { overflow: hidden; }
 .table-shell table { min-width: 590px; }
+.completed-week > header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.completed-week h2 { font-size: 1rem; font-weight: 750; }
+.completed-week .empty { margin: 14px; box-shadow: none; }
+.completed-weekend th { text-align: left; border-block: 1px solid var(--line); }
+.completed-weekend span { margin-left: 8px; font-size: .82rem; font-weight: 450; }
 dialog { max-width: min(540px, calc(100vw - 26px)); width: 100%; max-height: min(86dvh, 760px); padding: 0; border: 1px solid #e1e5f0; border-radius: 15px; color: var(--ink); box-shadow: 0 18px 80px #15203b45; }
 dialog::backdrop { background: #18213c66; backdrop-filter: blur(2px); }
 .dialog-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--line); }
@@ -311,7 +327,9 @@ textarea.json-edit-area { display: block; width: 100%; height: 100%; min-height:
   .task-list { min-height: 82px; }
   .search-trigger { min-width: auto; padding: 6px 9px; }
   .search-trigger kbd, .search-trigger span { display: none; }
-  .release-header { flex-wrap: wrap; }
-  .release-actions { margin-left: 46px; }
+  .release-header { flex-wrap: wrap; gap: 9px; padding: 12px; }
+  .release-actions { flex-basis: 100%; }
+  .release-version { flex: 1; }
+  .release-version select { width: 100%; }
   .field-grid { grid-template-columns: 1fr; }
 }

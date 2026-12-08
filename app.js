@@ -1,4 +1,4 @@
-import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, periods, priorities, reminderKey, statuses, stepPeriod, taskOrder, upcoming, versionMatches} from './model.js';
+import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, periods, priorities, reminderKey, repositoryKey, shiftDate, statuses, stepPeriod, taskOrder, upcoming, versionMatches, weekStart} from './model.js';
 import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, icon, iconButton, mobileNav, releasePage, sidebar, topbar, visibleBoards} from './views.js';
 import {refsFromDirectory, refsFromFiles} from './git.js';
 import {mergeBackup, readBackup, writeBackup} from './backup.js';
@@ -11,7 +11,8 @@ const dialog = document.querySelector('#dialog');
 const toasts = document.querySelector('#toasts');
 const fallback = document.querySelector('#directory-fallback');
 const views = {boards: boardPage, releases: releasePage, completed: completedPage, books: () => '<workbench-books></workbench-books>'};
-const ui = {view: 'boards', date: dateKey(), period: 'week', allDates: false, completedFilter: '', completedScope: null};
+const ui = {view: 'boards', date: dateKey(), period: 'week', allDates: false, completedFilter: '', completedScope: null,
+  completedWeek: weekStart(dateKey()), releaseSelection: new Map()};
 let state = load();
 let jsonWorkspace;
 let onSubmit = null;
@@ -72,6 +73,7 @@ function navigate(view, scope = null) {
   ui.view = view;
   ui.completedScope = scope;
   ui.completedFilter = '';
+  if (scope && !ui.allDates) ui.completedWeek = weekStart(ui.date);
   render();
   main.focus({preventScroll: true});
   window.scrollTo(0, 0);
@@ -102,7 +104,7 @@ function openDialog(title, contents, handlers = {}) {
   onInput = handlers.input || null;
   dialog.innerHTML = `<header class="dialog-head"><h2 id="dialog-title">${e(title)}</h2>${iconButton('关闭', 'close-dialog', 'close', {cls: 'subtle'})}</header><div class="dialog-body">${contents}</div>`;
   if (!dialog.open) dialog.showModal();
-  const focus = dialog.querySelector('[data-focus], input:not([type=checkbox]), textarea, select, .dialog-body button');
+  const focus = dialog.querySelector('[data-focus], input:not([type=checkbox], [readonly]), textarea, select, .dialog-body button');
   focus?.focus();
 }
 function formDialog(title, fields, handler, {label = '保存', extra = ''} = {}) {
@@ -223,21 +225,26 @@ function boardPosition(board) {
 }
 
 function sameRelease(project, version, except) {
-  return state.releases.find(item => item !== except && item.project.toLowerCase() === project.toLowerCase() && item.version.toLowerCase() === version.toLowerCase());
+  return state.releases.find(item => item !== except && repositoryKey(item.project) === repositoryKey(project) && item.version.toLowerCase() === version.toLowerCase());
 }
-function editRelease(release) {
-  formDialog(release ? '编辑项目版本' : '新建项目版本',
-    `<div class="field-grid">${field('项目名称', input('project', release?.project, 'required maxlength="100" placeholder="例如：demo-gateway"'))}${field('版本', input('version', release?.version, 'required maxlength="80" placeholder="例如：v2.12.0"'))}</div>` +
+function editRelease(release, repository = '') {
+  const repositories = new Map(state.releases.map(item => [repositoryKey(item.project), item.project.trim()]));
+  const names = [...repositories.values()].sort((a, b) => a.localeCompare(b, 'zh-CN', {numeric: true}));
+  formDialog(release ? '编辑仓库版本' : '新建仓库版本',
+    `<div class="field-grid">${field('仓库名称', input('project', release?.project ?? repository, repository ? 'readonly' : 'required list="repository-names" maxlength="100" placeholder="例如：demo-gateway"'))}${field('版本号', input('version', release?.version, 'data-focus required maxlength="250" placeholder="例如：v2.12.0"'))}</div>` +
+    `<datalist id="repository-names">${names.map(name => `<option value="${e(name)}"></option>`).join('')}</datalist>` +
     field('版本备注', textarea('notes', release?.notes, 'maxlength="5000" placeholder="记录发布范围或注意事项"')),
     values => {
       const project = values.get('project').trim();
       const version = values.get('version').trim();
-      if (!project || !version) return formError('请输入项目名称和版本。');
-      if (sameRelease(project, version, release)) return formError('该项目版本已存在。');
+      if (!project || !version) return formError('请输入仓库名称和版本号。');
+      if (sameRelease(project, version, release)) return formError('该仓库已有这个版本。');
       const record = {project, version, notes: values.get('notes').trim(), sample: false};
-      if (release) Object.assign(release, record);
-      else state.releases.push({id: id(), branches: [], ...record});
-      commit(release ? '已更新项目版本' : '已创建项目版本');
+      const target = release ?? {id: id(), branches: []};
+      Object.assign(target, record);
+      if (!release) state.releases.push(target);
+      ui.releaseSelection.set(repositoryKey(project), target.id);
+      commit(release ? '已更新版本' : '已创建版本');
     });
 }
 function editBranch(release, branch) {
@@ -260,9 +267,9 @@ function branchDetail(release, branch) {
     <div class="dialog-actions">${action('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'left plain-danger'})}${action('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'primary'})}</div>`);
 }
 function removeRelease(release) {
-  confirmDialog('删除版本卡片', `将删除「${release.project} ${release.version}」和其中的 ${release.branches.length} 条分支记录。`, () => {
+  confirmDialog('删除版本', `将删除「${release.project} ${release.version}」和其中的 ${release.branches.length} 条分支记录。`, () => {
     state.releases = state.releases.filter(item => item !== release);
-    commit('已删除版本卡片');
+    commit('已删除版本');
   });
 }
 function removeBranch(release, branch) {
@@ -326,6 +333,7 @@ function importReview(refs) {
       added.forEach(name => release.branches.push({id: id(), name, summary: '', status: 'doing'}));
       if (added.length) release.sample = false;
       ui.view = 'releases';
+      ui.releaseSelection.set(repositoryKey(release.project), release.id);
       commit(`已保存 ${release.version}，新增 ${added.length} 条分支记录`);
     },
   }, {label: '保存到版本卡片', extra: action('返回导入', 'import', '', {cls: 'left'})});
@@ -474,6 +482,11 @@ const actions = {
   },
   'jump-boards': () => document.querySelector('#task-boards').scrollIntoView({block: 'start', behavior: 'smooth'}),
   'scope-completed': () => navigate('completed', new Set(visibleBoards(state, ui).map(board => board.id))),
+  'step-completed-week': key => {
+    ui.completedWeek = shiftDate(ui.completedWeek, Number(key) * 7);
+    render();
+    main.querySelector(`[data-action="step-completed-week"][data-id="${key}"]`)?.focus({preventScroll: true});
+  },
   'clear-scope': () => { ui.completedScope = null; render(); },
   'scope-reminders': () => remindersDialog(true),
   reminders: () => remindersDialog(),
@@ -512,11 +525,13 @@ const actions = {
   complete: key => complete(findTask(key), true),
   'restore-task': key => complete(findTask(key), false),
   'new-release': () => editRelease(),
+  'new-repository-version': key => editRelease(undefined, findRelease(key).project.trim()),
   'release-menu': key => {
     const release = findRelease(key);
     openMenu(`${release.project} ${release.version}`, [
-      action('编辑版本卡片', 'edit-release', 'edit', {key}),
-      action('删除版本卡片', 'delete-release', 'trash', {key, cls: 'plain-danger'}),
+      action('为此仓库新建版本', 'new-repository-version', 'plus', {key}),
+      action('编辑当前版本', 'edit-release', 'edit', {key}),
+      action('删除当前版本', 'delete-release', 'trash', {key, cls: 'plain-danger'}),
     ]);
   },
   'edit-release': key => editRelease(findRelease(key)),
@@ -556,9 +571,21 @@ dialog.addEventListener('input', event => onInput?.(event));
 document.addEventListener('input', event => {
   if (event.target.id !== 'completed-filter') return;
   ui.completedFilter = event.target.value;
-  document.querySelector('#completed-rows').innerHTML = completedRows(state, ui.completedFilter, ui.completedScope);
+  document.querySelector('#completed-rows').innerHTML = completedRows(state, ui);
 });
 document.addEventListener('change', event => {
+  const field = event.target;
+  if (field.matches('select[data-repository]')) {
+    const key = field.dataset.repository;
+    ui.releaseSelection.set(key, field.value);
+    render();
+    main.querySelector(`select[data-repository="${CSS.escape(key)}"]`)?.focus({preventScroll: true});
+  }
+  if (field.id === 'completed-week' && field.value) {
+    ui.completedWeek = field.value;
+    render();
+    main.querySelector('#completed-week')?.focus({preventScroll: true});
+  }
   if (event.target.id === 'panel-order') {
     state.settings.panelOrder = event.target.value;
     commit();

@@ -1,4 +1,4 @@
-import {bounds, dateKey, dueTime, periods, periodLabel, priorities, shortDay, statuses, taskOrder, upcoming} from './model.js';
+import {bounds, compareVersions, dateKey, dueTime, periods, periodLabel, priorities, repositoryKey, shiftDate, shortDay, statuses, taskOrder, upcoming, weekStart, workweekLabel} from './model.js';
 
 const paths = {
   logo: 'M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 4 2.5 2.5L22 15',
@@ -117,22 +117,60 @@ export function boardPage(state, ui) {
     ${boards.length ? cards : empty('board', '这个时段还没有面板', '新建面板，或切换日期查看其他计划。', action('新建面板', 'new-board', 'plus'))}</section>`;
 }
 
-export function releasePage(state) {
-  const releases = [...state.releases].sort((a, b) => a.project.localeCompare(b.project, 'zh-CN') || b.version.localeCompare(a.version, 'en', {numeric: true}));
-  const cards = releases.map(release => `<article class="release-card"><header class="release-header"><div class="board-emblem">${icon('git')}</div><div class="release-copy"><h2>${e(release.project)} <span class="version-pill">${e(release.version)}</span><span class="count-badge">${release.branches.length} 个分支</span></h2>${release.notes ? `<p>${e(release.notes)}</p>` : ''}</div>
-    <div class="release-actions">${action('添加分支', 'new-branch', 'plus', {key: release.id})}${iconButton('版本卡片设置', 'release-menu', 'more', {key: release.id, cls: 'subtle'})}</div></header>
-    ${release.branches.length ? `<div class="table-scroll"><table><thead><tr><th>分支名</th><th>关联需求或改动</th><th>状态</th><th>操作</th></tr></thead><tbody>${release.branches.map(branch => `<tr><td><button type="button" class="table-link mono" data-action="branch-detail" data-id="${branch.id}">${e(branch.name)}</button></td><td>${e(branch.summary || '—')}</td><td><span class="pill ${branch.status}">${statuses[branch.status]}</span></td><td>${iconButton('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'subtle compact'})}${iconButton('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'subtle compact'})}</td></tr>`).join('')}</tbody></table></div>` : '<p class="board-empty">此版本暂无分支记录</p>'}</article>`).join('');
-  return `${heading('项目版本', '按项目和版本归档 Git 分支，记录每个分支对应的需求或改动。', action('导入本地 Git', 'import', 'folder') + action('新建版本', 'new-release', 'plus', {cls: 'primary'}))}<div class="release-list">${cards || empty('git', '还没有版本卡片', '创建项目版本，或从本地仓库导入分支和 Tag。', action('新建版本', 'new-release', 'plus'))}</div>`;
+export function releasePage(state, ui) {
+  const repositories = new Map();
+  for (const release of state.releases) {
+    const key = repositoryKey(release.project);
+    if (!repositories.has(key)) repositories.set(key, []);
+    repositories.get(key).push(release);
+  }
+  const cards = [...repositories].sort(([a], [b]) => a.localeCompare(b, 'zh-CN', {numeric: true})).map(([key, versions]) => {
+    const project = versions[0].project.trim();
+    versions.sort((a, b) => compareVersions(b.version, a.version));
+    const release = versions.find(item => item.id === ui.releaseSelection.get(key)) ?? versions[0];
+    const picker = `<label class="release-version"><span>版本</span><select data-repository="${e(key)}" aria-label="${e(project)} 的版本" title="${e(release.version)}">${versions.map(item => `<option value="${e(item.id)}"${item === release ? ' selected' : ''}>${e(item.version)}</option>`).join('')}</select></label>`;
+    return `<article class="release-card"><header class="release-header"><div class="board-emblem">${icon('git')}</div><div class="release-copy"><h2>${e(project)}</h2><p>${versions.length} 个版本 <span aria-hidden="true">·</span> ${release.branches.length} 个分支</p></div>
+      <div class="release-actions">${picker}${action('添加分支', 'new-branch', 'plus', {key: release.id})}${iconButton('版本操作', 'release-menu', 'more', {key: release.id, cls: 'subtle'})}</div></header>
+      ${release.notes ? `<p class="release-notes">${e(release.notes)}</p>` : ''}${releaseBranches(release, project)}</article>`;
+  }).join('');
+  return `${heading('项目版本', '按仓库管理版本和 Git 分支。', action('导入本地 Git', 'import', 'folder') + action('新建版本', 'new-release', 'plus', {cls: 'primary'}))}<div class="release-list">${cards || empty('git', '还没有仓库', '新建版本，或从本地 Git 仓库导入分支和 Tag。', action('新建版本', 'new-release', 'plus'))}</div>`;
 }
 
-export function completedRows(state, filter, scope) {
+function releaseBranches(release, project) {
+  if (!release.branches.length) return '<p class="board-empty">此版本暂无分支记录</p>';
+  return `<div class="table-scroll"><table aria-label="${e(`${project} ${release.version} 的分支`)}"><thead><tr><th>分支名</th><th>关联需求或改动</th><th>状态</th><th>操作</th></tr></thead><tbody>${release.branches.map(branch => `<tr><td><button type="button" class="table-link mono" data-action="branch-detail" data-id="${branch.id}">${e(branch.name)}</button></td><td>${e(branch.summary || '—')}</td><td><span class="pill ${branch.status}">${statuses[branch.status]}</span></td><td>${iconButton('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'subtle compact'})}${iconButton('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'subtle compact'})}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+const inCompletedScope = (task, scope) => task.doneAt && (!scope || scope.has(task.boardId));
+
+export function completedRows(state, ui) {
+  const {completedWeek, completedFilter, completedScope} = ui;
+  const [monday, sunday] = bounds(completedWeek, 'week');
+  const friday = shiftDate(monday, 4);
   const names = new Map(state.boards.map(board => [board.id, board.name]));
-  const search = filter.trim().toLowerCase();
-  const done = state.tasks.filter(task => task.doneAt && (!scope || scope.has(task.boardId)) && [task.title, task.notes, names.get(task.boardId)].some(value => value?.toLowerCase().includes(search))).sort((a, b) => b.doneAt.localeCompare(a.doneAt));
-  if (!done.length) return empty('done', '没有符合条件的已完成任务', '完成待办后，可在这里查看任务记录。');
-  return `<div class="table-shell"><div class="table-scroll"><table><thead><tr><th>任务</th><th>面板</th><th>优先级</th><th>完成时间</th><th>操作</th></tr></thead><tbody>${done.map(task => `<tr><td><button class="table-link" type="button" data-action="task-detail" data-id="${task.id}">${e(task.title)}</button></td><td>${e(names.get(task.boardId) || '已删除的面板')}</td><td><span class="pill ${task.priority}">${priorities[task.priority].label}</span></td><td>${e(formatDone(task.doneAt))}</td><td>${iconButton('恢复待办', 'restore-task', 'refresh', {key: task.id, cls: 'subtle compact'})}</td></tr>`).join('')}</tbody></table></div></div>`;
+  const search = completedFilter.trim().toLowerCase();
+  const weekdays = [];
+  const weekend = [];
+  const done = state.tasks.filter(task => inCompletedScope(task, completedScope)).sort((a, b) => Date.parse(b.doneAt) - Date.parse(a.doneAt));
+  for (const task of done) {
+    const day = dateKey(new Date(task.doneAt));
+    if (day < monday || day > sunday) continue;
+    if (search && ![task.title, task.notes, names.get(task.boardId)].some(value => value?.toLowerCase().includes(search))) continue;
+    (day <= friday ? weekdays : weekend).push(task);
+  }
+  const rows = tasks => tasks.map(task => `<tr><td><button class="table-link" type="button" data-action="task-detail" data-id="${task.id}">${e(task.title)}</button></td><td>${e(names.get(task.boardId) || '已删除的面板')}</td><td><span class="pill ${task.priority}">${priorities[task.priority].label}</span></td><td>${e(formatDone(task.doneAt))}</td><td>${iconButton('恢复待办', 'restore-task', 'refresh', {key: task.id, cls: 'subtle compact'})}</td></tr>`).join('');
+  const count = weekdays.length + weekend.length;
+  const content = count ? `<div class="table-scroll"><table aria-labelledby="completed-week-title"><thead><tr><th>任务</th><th>面板</th><th>优先级</th><th>完成时间</th><th>操作</th></tr></thead><tbody>${rows(weekdays)}</tbody>${weekend.length ? `<tbody><tr class="completed-weekend"><th scope="rowgroup" colspan="5">周末完成 <span>${shortDay(shiftDate(monday, 5))} – ${shortDay(sunday)}</span></th></tr>${rows(weekend)}</tbody>` : ''}</table></div>` : empty('done', search ? '没有匹配的任务' : '这一周还没有完成记录', search ? '试试其他关键词，或切换到另一周。' : '可以切换周次查看之前完成的任务。');
+  return `<section class="table-shell completed-week"><header><h2 id="completed-week-title">${workweekLabel(monday)}</h2><span class="count-badge">${count} 项任务</span></header>${content}</section>`;
 }
 export function completedPage(state, ui) {
-  return `${heading('已完成的任务', '查看任务详情、原面板和完成时间，也可以把任务恢复到待办。')}
-    <div class="completed-controls"><input type="search" id="completed-filter" aria-label="筛选已完成任务" placeholder="搜索任务、备注或面板" value="${e(ui.completedFilter)}">${ui.completedScope ? action('查看全部已完成任务', 'clear-scope', 'layers') : ''}</div><div id="completed-rows">${completedRows(state, ui.completedFilter, ui.completedScope)}</div>`;
+  const current = weekStart(dateKey());
+  const weeks = new Set([current, ui.completedWeek]);
+  for (const task of state.tasks) {
+    if (inCompletedScope(task, ui.completedScope)) weeks.add(weekStart(dateKey(new Date(task.doneAt))));
+  }
+  const options = [...weeks].sort().reverse().map(week => `<option value="${week}"${week === ui.completedWeek ? ' selected' : ''}>${week === current ? '本周 · ' : ''}${workweekLabel(week)}</option>`).join('');
+  const picker = `<div class="completed-week-picker" role="group" aria-label="选择周次">${iconButton('上一周', 'step-completed-week', 'left', {key: '-1', cls: 'subtle compact'})}<select id="completed-week" aria-label="完成任务周次">${options}</select>${iconButton('下一周', 'step-completed-week', 'right', {key: '1', cls: 'subtle compact'})}</div>`;
+  return `${heading('已完成的任务', '按完成时间归档，每周一到周五为工作周。', picker)}
+    <div class="completed-controls"><label>${icon('search')}<input type="search" id="completed-filter" aria-label="搜索本周已完成任务" placeholder="搜索本周任务、备注或面板" value="${e(ui.completedFilter)}"></label>${ui.completedScope ? action('查看本周全部面板', 'clear-scope', 'layers') : ''}</div><div id="completed-rows">${completedRows(state, ui)}</div>`;
 }
