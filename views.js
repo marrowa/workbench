@@ -1,6 +1,8 @@
 import {bounds, compareVersions, dateKey, dueTime, periods, periodLabel, priorities, repositoryKey, shiftDate, shortDay, statuses, taskOrder, upcoming, weekStart, workweekLabel} from './model.js';
 
 const paths = {
+  memo: 'M5 3h14v18H5zM3 7h4M3 12h4M3 17h4M10 8h6m-6 4h5',
+  pin: 'm15 3 6 6-3 1-4 5-1 5-9-9 5-1 5-4zM8 16l-5 5',
   logo: 'M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 4 2.5 2.5L22 15',
   board: 'M3 4h18v16H3zM3 9h18M9 9v11', check: 'm5 12 4 4L19 6',
   done: 'M20.6 10a9 9 0 1 1-5.5-6.4M7 11l4 4 9-10',
@@ -31,12 +33,12 @@ export const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':
 export const action = (label, name, glyph, {key = '', cls = '', attrs = ''} = {}) => `<button type="button" class="button ${cls}" data-action="${name}" data-id="${e(key)}" ${attrs}>${glyph ? icon(glyph) : ''}${label}</button>`;
 export const iconButton = (label, name, glyph, {key = '', cls = '', attrs = ''} = {}) => `<button type="button" class="icon-button ${cls}" data-action="${name}" data-id="${e(key)}" title="${e(label)}" aria-label="${e(label)}" ${attrs}>${icon(glyph)}</button>`;
 export const empty = (glyph, title, message, button = '') => `<div class="empty">${icon(glyph)}<strong>${title}</strong><p>${message}</p>${button}</div>`;
-export const viewLabels = {boards: '待办面板', releases: '项目版本', completed: '已完成的任务', json: 'JSON 格式化', books: '书库'};
+export const viewLabels = {boards: '待办面板', releases: '项目版本', completed: '已完成的任务', json: 'JSON 格式化', memos: '备忘录', books: '书库'};
 
 function nav(view, state) {
   const count = state.tasks.filter(task => task.doneAt).length;
   return Object.entries(viewLabels).map(([name, label]) => {
-    const glyph = {boards: 'board', releases: 'git', completed: 'done', json: 'braces', books: 'book'}[name];
+    const glyph = {boards: 'board', releases: 'git', completed: 'done', json: 'braces', memos: 'memo', books: 'book'}[name];
     const selected = name === view;
     return `<button type="button" data-action="nav" data-id="${name}" class="nav-button ${selected ? 'active' : ''}" ${selected ? 'aria-current="page"' : ''}>${icon(glyph)}${label}${name === 'completed' && count ? `<span class="nav-count">${count}</span>` : ''}</button>`;
   }).join('');
@@ -45,11 +47,11 @@ export const mobileNav = (view, state) => `<nav class="mobile-nav" aria-label="�
 export function sidebar(view, state) {
   return `<div class="brand"><span class="brand-icon">${icon('logo')}</span><div><strong class="brand-name">开发工作台</strong><span class="brand-subtitle">Workbench</span></div></div>
     <div class="nav-label">工作区</div><nav class="nav" aria-label="工作区">${nav(view, state)}</nav>
-    <div class="sidebar-bottom">${state.showDemo ? `<div class="demo-card">当前包含示例记录<button type="button" data-action="clear-demo">清除示例数据</button></div>` : ''}<div class="workspace-note"><div class="avatar">${icon('person')}</div><div><strong>个人工作区</strong><small>记录保存在当前浏览器</small></div></div></div>`;
+    <div class="sidebar-bottom">${state.showDemo ? `<div class="demo-card">当前包含示例记录<button type="button" data-action="clear-demo">清除示例数据</button></div>` : ''}<div class="workspace-note"><div class="avatar">${icon('person')}</div><div><strong>个人工作区</strong><small><button class="storage-link" data-action="backup">浏览器存储</button></small></div></div></div>`;
 }
 export function topbar(view, state) {
   return `<div class="breadcrumb"><span>工作区</span>${icon('right')}<strong>${viewLabels[view]}</strong></div>
-    <div class="top-actions"><button type="button" class="search-trigger" data-action="search" aria-label="搜索任务和分支">${icon('search')}<span>搜索记录</span><kbd>Ctrl K</kbd></button>${iconButton('备份与导入', 'backup', 'layers')}
+    <div class="top-actions"><button type="button" class="search-trigger" data-action="search" aria-label="搜索任务、分支和备忘录">${icon('search')}<span>搜索记录</span><kbd>Ctrl K</kbd></button>${iconButton('快速记录 (Alt + N)', 'quick-memo', 'memo')}${iconButton('备份与导入', 'backup', 'layers')}
     <button type="button" class="icon-button" data-action="reminders" title="截止提醒" aria-label="截止提醒">${icon('bell')}${state.tasks.some(task => upcoming(task)) ? '<span class="notice-dot"></span>' : ''}</button></div>`;
 }
 export const heading = (title, desc, buttons = '') => `<div class="page-heading"><div><h1>${title}</h1><p>${desc}</p></div>${buttons ? `<div class="heading-actions">${buttons}</div>` : ''}</div>`;

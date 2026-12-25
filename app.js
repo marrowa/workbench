@@ -2,6 +2,8 @@ import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, p
 import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, icon, iconButton, mobileNav, releasePage, sidebar, topbar, visibleBoards} from './views.js';
 import {refsFromDirectory, refsFromFiles} from './git.js';
 import {mergeBackup, readBackup, writeBackup} from './backup.js';
+import {createMemos} from './memos.js';
+import {createLocalFile} from './local-file.js';
 import './books-page.js';
 import './json-page.js';
 
@@ -20,6 +22,22 @@ let onInput = null;
 let worker = null;
 let drag = null;
 let suppressClick = 0;
+const memos = createMemos({main, dialog, storage: () => localFile.message, getState: () => state, save, toast, navigate, openDialog, confirmDialog});
+views.memos = memos.render;
+function displayStorage(text) {
+  memos.status();
+  document.querySelectorAll('.storage-link, #file-status').forEach(node => { node.textContent = text; });
+}
+const localFile = createLocalFile({
+  snapshot: () => JSON.stringify(state),
+  hasCache: () => localStorage.getItem(STORE) !== null,
+  loadData(data) {
+    localStorage.setItem(STORE, JSON.stringify(data));
+    state = data;
+    render();
+  },
+  notify: toast, display: displayStorage,
+});
 
 function load() {
   try {
@@ -31,8 +49,12 @@ function load() {
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(state));
+    localFile.schedule();
+    return true;
   } catch {
-    toast('浏览器无法保存记录，刷新页面后可能丢失本次修改。');
+    localFile.schedule();
+    toast('浏览器缓存写入失败，请检查存储空间或下载备份。');
+    return false;
   }
 }
 function toast(message, taskId = '') {
@@ -53,6 +75,7 @@ function render() {
   const scroll = main.querySelector('.canvas-scroll');
   const left = scroll?.scrollLeft || 0;
   document.querySelector('#sidebar').innerHTML = sidebar(ui.view, state);
+  displayStorage(localFile.message);
   document.querySelector('#topbar').innerHTML = topbar(ui.view, state);
   if ((ui.view === 'books' && main.querySelector('workbench-books')) || (ui.view === 'json' && jsonWorkspace?.parentElement === main)) {
     main.querySelector('.mobile-nav').outerHTML = mobileNav(ui.view, state);
@@ -65,11 +88,13 @@ function render() {
     return;
   }
   main.innerHTML = mobileNav(ui.view, state) + views[ui.view](state, ui);
+  if (ui.view === 'memos') memos.refresh();
   sizeCanvas();
   const canvasScroll = main.querySelector('.canvas-scroll');
   if (canvasScroll) canvasScroll.scrollLeft = left;
 }
 function navigate(view, scope = null) {
+  memos.flushPending();
   ui.view = view;
   ui.completedScope = scope;
   ui.completedFilter = '';
@@ -343,7 +368,7 @@ function selectMatchingBranches(version) {
 }
 
 function searchDialog() {
-  openDialog('搜索任务和分支', `<input id="global-search" type="search" aria-label="搜索记录" placeholder="输入任务、项目、版本或分支名"><div class="search-results"></div>`, {input: event => searchResults(event.target.value)});
+  openDialog('搜索记录', `<input id="global-search" type="search" aria-label="搜索记录" placeholder="输入任务、分支、备忘正文或标签"><div class="search-results"></div>`, {input: event => searchResults(event.target.value)});
   searchResults('');
 }
 function searchResults(query) {
@@ -352,7 +377,7 @@ function searchResults(query) {
   const result = (title, subtitle, name, key) => `<button type="button" class="result-item" data-action="${name}" data-id="${key}"><strong>${e(title)}</strong><small>${e(subtitle)}</small></button>`;
   const tasks = state.tasks.filter(task => match(task.title, task.notes, findBoard(task.boardId)?.name)).map(task => result(task.title, `${task.doneAt ? '已完成' : '待办'} · ${findBoard(task.boardId)?.name || '任务'}`, 'task-detail', task.id));
   const branches = state.releases.flatMap(release => release.branches.filter(branch => match(branch.name, branch.summary, release.project, release.version)).map(branch => result(branch.name, `${release.project} · ${release.version}`, 'branch-detail', branch.id)));
-  dialog.querySelector('.search-results').innerHTML = [...tasks, ...branches].slice(0, 30).join('') || '<p class="help">没有匹配的记录。</p>';
+  dialog.querySelector('.search-results').innerHTML = [...memos.search(value, result), ...tasks, ...branches].join('') || '<p class="help">没有匹配的记录。</p>';
 }
 
 function remindersDialog(scoped = false) {
@@ -436,7 +461,13 @@ function clearDemo() {
 }
 
 function backupDialog() {
-  formDialog('备份与导入', `<p>下载当前浏览器的待办和分支记录，或选择旧工作台导出的 JSON 备份。导入时会保留当前已有记录。</p>
+  memos.flushPending();
+  const fileControls = window.showDirectoryPicker
+    ? action('连接本地文件夹', 'file-pick', 'folder') + (localFile.path ? action('重新读取', 'file-read', 'refresh') + action('断开', 'file-stop') : '')
+    : '<p class="help">请用桌面 Chrome 或 Edge 打开本站以连接本地文件夹。</p>';
+  formDialog('备份与导入', `<div class="file-settings"><strong>本地文件同步</strong><p id="file-status" role="status">${e(localFile.message)}</p>
+    <p class="help">${e(localFile.path || '选择文件夹后自动读写 workbench.json')}。包含待办、项目版本、备忘录和回收站。电子书单独保存在浏览器。</p>
+    <div class="toolbar-group">${fileControls}</div></div><p>下载当前记录，或从 JSON 备份合并导入。</p>
     <div>${action('下载备份', 'download-backup', 'folder')}</div>
     ${field('导入备份文件', '<input type="file" name="backup" accept=".json,application/json">')}`, async values => {
     const file = values.get('backup');
@@ -449,9 +480,10 @@ function backupDialog() {
       const next = localStorage.getItem(STORE) ? mergeBackup(state, imported) : imported;
       localStorage.setItem(STORE, JSON.stringify(next));
       state = next;
+      localFile.schedule();
       dialog.close();
       render();
-      toast(`导入完成，读取 ${imported.boards.length} 个面板、${imported.tasks.length} 项任务、${imported.releases.length} 个项目版本。`);
+      toast(`导入完成，读取 ${imported.boards.length} 个面板、${imported.tasks.length} 项任务、${imported.releases.length} 个项目版本、${imported.memos.length} 条备忘。`);
       void checkReminders();
     } catch (error) {
       if (dialog.open && form === dialog.querySelector('form')) formError(error.name === 'QuotaExceededError' ? '浏览器空间不足，导入未保存。' : error.message);
@@ -471,7 +503,21 @@ function downloadBackup() {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
+async function manageFile(key) {
+  const buttons = dialog.querySelectorAll('button');
+  buttons.forEach(button => { button.disabled = true; });
+  try {
+    if (key === 'stop') await localFile.disconnect();
+    else await localFile.connect(key === 'pick');
+    if (dialog.open && dialog.querySelector('#file-status')) backupDialog();
+  } catch { toast('文件设置保存失败'); }
+  finally { buttons.forEach(button => { button.disabled = false; }); }
+}
 const actions = {
+  ...memos.actions,
+  'file-pick': () => manageFile('pick'),
+  'file-read': () => manageFile('read'),
+  'file-stop': () => manageFile('stop'),
   nav: key => navigate(key),
   period: key => { ui.period = key; render(); },
   'step-date': key => { ui.date = stepPeriod(ui.date, ui.period, Number(key)); render(); },
@@ -597,7 +643,7 @@ fallback.addEventListener('change', async () => {
   fallback.value = '';
 });
 document.addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+  if (!document.querySelector('dialog[open]') && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     searchDialog();
   }
@@ -672,7 +718,12 @@ function openHashTask() {
 window.addEventListener('hashchange', openHashTask);
 window.addEventListener('focus', () => void checkReminders());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkReminders(); });
+await localFile.start();
 render();
+window.addEventListener('beforeunload', event => {
+  memos.flushPending();
+  if (localFile.busy) { event.preventDefault(); event.returnValue = true; }
+});
 openHashTask();
 void checkReminders();
 setInterval(() => {

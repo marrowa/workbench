@@ -27,7 +27,12 @@ export function readBackup(text) {
   if (parsed?.format && (parsed.format !== KIND || parsed.version !== 1)) throw new Error('当前版本无法读取这种备份格式。');
   const data = parsed?.format === KIND ? parsed.data : parsed;
   if (!data || typeof data !== 'object') throw new Error('备份中没有工作台数据。');
-  const {boards, tasks, releases} = data;
+  const {boards, tasks, releases, memos = []} = data;
+  if (!unique(memos, memo => validText(memo.title, 200) && typeof memo.body === 'string' &&
+    ['note', 'command'].includes(memo.kind) && ['shell','powershell','js','ts','json','sql'].includes(memo.language) &&
+    Array.isArray(memo.tags) && memo.tags.every(tag => validText(tag, 500)) &&
+    typeof memo.pinned === 'boolean' && typeof memo.deleted === 'boolean' &&
+    Number.isFinite(memo.updated) && Number.isFinite(new Date(memo.updated).getTime()))) throw new Error('备份中包含无效的备忘录。');
   if (!unique(boards, board => validText(board.name, 80, true) && own(periods, board.period) && validDay(board.date) && ['indigo', 'teal', 'amber'].includes(board.color) && ['auto', 'manual'].includes(board.sort) && Array.isArray(board.order))) throw new Error('备份中包含无效的待办面板。');
   const boardIds = new Set(boards.map(board => board.id));
   if (!unique(tasks, task => boardIds.has(task.boardId) && validText(task.title, 140, true) && validDue(task.due) && own(priorities, task.priority) && validText(task.notes, 5000) && (task.doneAt === null || (typeof task.doneAt === 'string' && Number.isFinite(Date.parse(task.doneAt)))))) throw new Error('备份中包含无效的任务。');
@@ -37,6 +42,8 @@ export function readBackup(text) {
 
   const taskById = new Map(tasks.map(task => [task.id, task]));
   return {
+    memos: memos.map(({id, title, body, tags, kind, language, pinned, deleted, updated}) =>
+      ({id, title, body, tags, kind, language, pinned, deleted, updated})),
     boards: boards.map(({id, name, period, date, color, sort, order, sample}) => ({id, name, period, date, color, sort, order: [...new Set(order)].filter(key => taskById.get(key)?.boardId === id), sample: sample === true})),
     tasks: tasks.map(({id, boardId, title, due, priority, notes, doneAt, sample}) => ({id, boardId, title, due, priority, notes, doneAt, sample: sample === true})),
     releases: releases.map(({id, project, version, notes, branches, sample}) => ({id, project, version, notes, branches: branches.map(branch => ({id: branch.id, name: branch.name, summary: branch.summary, status: branch.status, sample: branch.sample === true})), sample: sample === true})),
@@ -78,6 +85,7 @@ export function mergeBackup(current, imported) {
   }
   return {
     ...current, boards, tasks, releases,
+    memos: combine(current.memos ?? [], imported.memos ?? []),
     positions: {...imported.positions, ...current.positions},
     notified: {...imported.notified, ...current.notified},
     showDemo: current.showDemo || imported.showDemo,
