@@ -35,18 +35,18 @@ export const iconButton = (label, name, glyph, {key = '', cls = '', attrs = ''} 
 export const empty = (glyph, title, message, button = '') => `<div class="empty">${icon(glyph)}<strong>${title}</strong><p>${message}</p>${button}</div>`;
 export const viewLabels = {boards: '待办面板', releases: '项目版本', completed: '已完成的任务', json: 'JSON 格式化', memos: '备忘录', books: '书库'};
 
-function nav(view, state) {
-  const count = state.tasks.filter(task => task.doneAt).length;
+function nav(view, state, ui) {
+  const count = completedForWeek(state, view === 'completed' ? ui : undefined).length;
   return Object.entries(viewLabels).map(([name, label]) => {
     const glyph = {boards: 'board', releases: 'git', completed: 'done', json: 'braces', memos: 'memo', books: 'book'}[name];
     const selected = name === view;
-    return `<button type="button" data-action="nav" data-id="${name}" class="nav-button ${selected ? 'active' : ''}" ${selected ? 'aria-current="page"' : ''}>${icon(glyph)}${label}${name === 'completed' && count ? `<span class="nav-count">${count}</span>` : ''}</button>`;
+    return `<button type="button" data-action="nav" data-id="${name}" class="nav-button ${selected ? 'active' : ''}" ${selected ? 'aria-current="page"' : ''}>${icon(glyph)}${label}${name === 'completed' ? `<span class="nav-count">${count}</span>` : ''}</button>`;
   }).join('');
 }
-export const mobileNav = (view, state) => `<nav class="mobile-nav" aria-label="工作区">${nav(view, state)}</nav>`;
-export function sidebar(view, state) {
+export const mobileNav = (view, state, ui) => `<nav class="mobile-nav" aria-label="工作区">${nav(view, state, ui)}</nav>`;
+export function sidebar(view, state, ui) {
   return `<div class="brand"><span class="brand-icon">${icon('logo')}</span><div><strong class="brand-name">开发工作台</strong><span class="brand-subtitle">Workbench</span></div></div>
-    <div class="nav-label">工作区</div><nav class="nav" aria-label="工作区">${nav(view, state)}</nav>
+    <div class="nav-label">工作区</div><nav class="nav" aria-label="工作区">${nav(view, state, ui)}</nav>
     <div class="sidebar-bottom">${state.showDemo ? `<div class="demo-card">当前包含示例记录<button type="button" data-action="clear-demo">清除示例数据</button></div>` : ''}<div class="workspace-note"><div class="avatar">${icon('person')}</div><div><strong>个人工作区</strong><small><button class="storage-link" data-action="backup">浏览器存储</button></small></div></div></div>`;
 }
 export function topbar(view, state) {
@@ -85,7 +85,7 @@ function taskRow(task, manual) {
   const title = e(task.title);
   return `<article class="task ${task.priority}" data-task="${task.id}"><button class="task-check" type="button" data-action="complete" data-id="${task.id}" aria-label="完成任务：${title}" title="标记完成">${icon('check')}</button>
     <div><button type="button" class="task-title" data-action="task-detail" data-id="${task.id}">${title}</button><div class="task-meta"><span class="pill ${task.priority}">${priorities[task.priority].label}</span><span class="due-date ${overdue ? 'overdue' : ''}">${icon('clock')}${overdue ? '已逾期 · ' : ''}${e(due)}</span>${Number.isFinite(task.personDays) ? `<span class="task-effort">${formatPersonDays(task.personDays)}</span>` : ''}</div></div>
-    <div class="task-actions">${manual ? iconButton('拖动任务或调整顺序', 'task-order', 'grip', {key: task.id, cls: 'subtle task-drag', attrs: 'data-task-drag'}) : iconButton('编辑任务', 'edit-task', 'more', {key: task.id, cls: 'subtle compact'})}</div></article>`;
+    <div class="task-actions">${manual ? iconButton('拖动任务或调整顺序', 'task-order', 'grip', {key: task.id, cls: 'subtle task-drag', attrs: 'data-task-drag'}) : iconButton('编辑任务', 'edit-task', 'more', {key: task.id, cls: 'subtle compact'})}${iconButton('移动任务', 'transfer-task', 'move', {key: task.id, cls: 'subtle compact'})}</div></article>`;
 }
 function boardCard(board, state, position) {
   const list = taskOrder(board, state.tasks);
@@ -140,25 +140,33 @@ export function releasePage(state, ui) {
 
 function releaseBranches(release, project) {
   if (!release.branches.length) return '<p class="board-empty">此版本暂无分支记录</p>';
-  return `<div class="table-scroll"><table aria-label="${e(`${project} ${release.version} 的分支`)}"><thead><tr><th>分支名</th><th>关联需求或改动</th><th>状态</th><th>操作</th></tr></thead><tbody>${release.branches.map(branch => `<tr><td><button type="button" class="table-link mono" data-action="branch-detail" data-id="${branch.id}">${e(branch.name)}</button></td><td>${e(branch.summary || '—')}</td><td><span class="pill ${branch.status}">${statuses[branch.status]}</span></td><td>${iconButton('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'subtle compact'})}${iconButton('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'subtle compact'})}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-scroll"><table aria-label="${e(`${project} ${release.version} 的分支`)}"><thead><tr><th>分支名</th><th>备注</th><th>状态</th><th>操作</th></tr></thead><tbody>${release.branches.map(branch => `<tr><td><button type="button" class="table-link mono" data-action="branch-detail" data-id="${branch.id}">${e(branch.name)}</button></td><td>${e(branch.summary || '—')}</td><td><span class="pill ${branch.status}">${statuses[branch.status]}</span></td><td>${iconButton('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'subtle compact'})}${iconButton('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'subtle compact'})}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 const inCompletedScope = (task, scope) => task.doneAt && (!scope || scope.has(task.boardId));
 
+function completedForWeek(state, {completedWeek = weekStart(dateKey()), completedScope} = {}) {
+  const [start, end] = bounds(completedWeek, 'week');
+  return state.tasks.filter(task => {
+    if (!inCompletedScope(task, completedScope)) return false;
+    const day = dateKey(new Date(task.doneAt));
+    return day >= start && day <= end;
+  });
+}
+
 export const formatPersonDays = value => Number.isFinite(value) ? `${value} 人天` : '—';
 
 export function completedRows(state, ui) {
-  const {completedWeek, completedFilter, completedScope} = ui;
+  const {completedWeek, completedFilter} = ui;
   const [monday, sunday] = bounds(completedWeek, 'week');
   const friday = shiftDate(monday, 4);
   const names = new Map(state.boards.map(board => [board.id, board.name]));
   const search = completedFilter.trim().toLowerCase();
   const weekdays = [];
   const weekend = [];
-  const done = state.tasks.filter(task => inCompletedScope(task, completedScope)).sort((a, b) => Date.parse(b.doneAt) - Date.parse(a.doneAt));
+  const done = completedForWeek(state, ui).sort((a, b) => Date.parse(b.doneAt) - Date.parse(a.doneAt));
   for (const task of done) {
     const day = dateKey(new Date(task.doneAt));
-    if (day < monday || day > sunday) continue;
     if (search && ![task.title, task.notes, names.get(task.boardId)].some(value => value?.toLowerCase().includes(search))) continue;
     (day <= friday ? weekdays : weekend).push(task);
   }

@@ -74,20 +74,20 @@ function findBranch(key) {
 function render() {
   const scroll = main.querySelector('.canvas-scroll');
   const left = scroll?.scrollLeft || 0;
-  document.querySelector('#sidebar').innerHTML = sidebar(ui.view, state);
+  document.querySelector('#sidebar').innerHTML = sidebar(ui.view, state, ui);
   displayStorage(localFile.message);
   document.querySelector('#topbar').innerHTML = topbar(ui.view, state);
   if ((ui.view === 'books' && main.querySelector('workbench-books')) || (ui.view === 'json' && jsonWorkspace?.parentElement === main)) {
-    main.querySelector('.mobile-nav').outerHTML = mobileNav(ui.view, state);
+    main.querySelector('.mobile-nav').outerHTML = mobileNav(ui.view, state, ui);
     return;
   }
   if (ui.view === 'json') {
-    main.innerHTML = mobileNav(ui.view, state);
+    main.innerHTML = mobileNav(ui.view, state, ui);
     jsonWorkspace ??= document.createElement('workbench-json');
     main.append(jsonWorkspace);
     return;
   }
-  main.innerHTML = mobileNav(ui.view, state) + views[ui.view](state, ui);
+  main.innerHTML = mobileNav(ui.view, state, ui) + views[ui.view](state, ui);
   if (ui.view === 'memos') memos.refresh();
   sizeCanvas();
   const canvasScroll = main.querySelector('.canvas-scroll');
@@ -95,10 +95,10 @@ function render() {
 }
 function navigate(view, scope = null) {
   memos.flushPending();
+  if (scope || ui.view !== 'completed') ui.completedWeek = weekStart(scope && !ui.allDates ? ui.date : dateKey());
   ui.view = view;
   ui.completedScope = scope;
   ui.completedFilter = '';
-  if (scope && !ui.allDates) ui.completedWeek = weekStart(ui.date);
   render();
   main.focus({preventScroll: true});
   window.scrollTo(0, 0);
@@ -150,14 +150,83 @@ function details(items) {
   return `<dl class="detail">${items.map(([label, value]) => `<dt>${label}</dt><dd>${e(value || '—')}</dd>`).join('')}</dl>`;
 }
 
+function defaultBoardName(period, date) {
+  const names = new Set(visibleBoards(state, {period, date}).map(board => board.name.trim()));
+  let n = 1;
+  while (names.has('面板' + n)) n++;
+  return '面板' + n;
+}
+
+function transferTask(task) {
+  if (!task || task.doneAt) return;
+  const source = findBoard(task.boardId);
+  const targets = (period, date) => visibleBoards(state, {period, date}).filter(board => board.id !== source.id);
+  function update(event) {
+    const controls = dialog.querySelector('form').elements;
+    const {period, date, target, name} = controls;
+    if (!date.value) return;
+    if (event?.target === name) return;
+    if (event?.target !== target) {
+      const options = targets(period.value, date.value);
+      target.replaceChildren(new Option('新建面板', ''), ...options.map(board => new Option(board.name + ' · ' + board.date, board.id)));
+      const [start, end] = bounds(date.value, period.value);
+      dialog.querySelector('#transfer-range').textContent = start === end ? start : start + ' 至 ' + end;
+      name.placeholder = defaultBoardName(period.value, date.value);
+    }
+    name.closest('label').hidden = !!target.value;
+    name.disabled = !!target.value;
+    dialog.querySelector('[type=submit]').textContent = target.value ? '确认移动' : '新建并移动';
+  }
+  formDialog('移动任务',
+    `<div class="help" style="overflow-wrap:anywhere">${e(source.name)} · ${e(task.title)}</div>
+    <div class="field-grid">${field('时间维度', select('period', periods, source.period))}${field('目标日期', input('date', source.date, 'type="date" required min="1000-01-01" max="9999-12-31"'))}</div>
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      ${iconButton('上一周期', 'transfer-prev', 'left', {cls:'subtle compact'})}
+      <strong id="transfer-range" aria-live="polite"></strong>
+      ${iconButton('下一周期', 'transfer-next', 'right', {cls:'subtle compact'})}
+    </div>` +
+    field('目标面板', select('target', {}, '')) +
+    field('新面板名称（选填）', input('name', '', 'maxlength="80"')) +
+    '<div class="help">移动后将打开目标面板所在的周期，任务的截止时间和花费人天保持不变。</div>',
+    {input: update, submit(values) {
+      const period = values.get('period');
+      const date = values.get('date');
+      const key = values.get('target');
+      if (findTask(task.id) !== task || task.boardId !== source.id || task.doneAt) return formError('任务已变更，请重新打开。');
+      let board = targets(period, date).find(item => item.id === key);
+      if (key && !board) return formError('目标面板已变更，请重新选择。');
+      if (!board) {
+        const name = values.get('name')?.trim() || defaultBoardName(period, date);
+        board = {id:id(), name, period, date, color:source.color, sort:'auto', order:[], sample:false};
+        state.boards.push(board);
+      }
+      source.order = source.order.filter(key => key !== task.id);
+      if (board.sort === 'manual') board.order = [...taskOrder(board, state.tasks).map(item => item.id), task.id];
+      task.boardId = board.id;
+      task.sample = false;
+      Object.assign(ui, {period, date, allDates:false});
+      commit('已移动至「' + board.name + '」');
+      main.querySelector(`[data-task="${task.id}"]`)?.scrollIntoView({block:'nearest', inline:'nearest'});
+    }});
+  const form = dialog.querySelector('form');
+  form.addEventListener('click', event => {
+    const action = event.target.closest('button')?.dataset.action;
+    if (!['transfer-prev','transfer-next'].includes(action)) return;
+    const {date,period} = form.elements;
+    date.value = stepPeriod(date.value || source.date, period.value, action === 'transfer-prev' ? -1 : 1);
+    update();
+  });
+  update();
+}
+
 function editBoard(board) {
   const adding = !board;
   formDialog(adding ? '新建面板' : '编辑面板',
-    field('面板名称', input('name', board?.name, 'required maxlength="80" placeholder="例如：设备适配"')) +
+    field('面板名称', input('name', board?.name, adding ? 'maxlength="80" placeholder="' + defaultBoardName(ui.period, ui.date) + '"' : 'required maxlength="80"')) +
     `<div class="field-grid">${field('时间维度', select('period', periods, board?.period || ui.period))}${field('面板日期', input('date', board?.date || ui.date, 'type="date" required'))}</div>` +
     field('面板颜色', select('color', {indigo: '靛蓝', teal: '青绿', amber: '琥珀'}, board?.color || 'indigo')),
     values => {
-      const name = values.get('name').trim();
+      const name = values.get('name').trim() || (adding ? defaultBoardName(values.get('period'), values.get('date')) : '');
       if (!name) return formError('请输入面板名称。');
       const record = {name, period: values.get('period'), date: values.get('date'), color: values.get('color'), sample: false};
       if (adding) state.boards.push({id: id(), sort: 'auto', order: [], ...record});
@@ -166,6 +235,13 @@ function editBoard(board) {
       ui.date = record.date;
       commit(adding ? '已创建面板' : '已更新面板');
     });
+  if (adding) {
+    const form = dialog.querySelector('form');
+    form.addEventListener('input', () => {
+      const {name, period, date} = form.elements;
+      if (date.value) name.placeholder = defaultBoardName(period.value, date.value);
+    });
+  }
 }
 function removeBoard(board) {
   const count = state.tasks.filter(task => task.boardId === board.id).length;
@@ -279,7 +355,7 @@ function editRelease(release, repository = '') {
 function editBranch(release, branch) {
   formDialog(branch ? '编辑分支' : '添加分支',
     field('分支名', input('name', branch?.name, 'required maxlength="250" placeholder="例如：feature/device-reporting"')) +
-    field('关联需求或改动', textarea('summary', branch?.summary, 'maxlength="5000" placeholder="输入需求标题、问题编号或改动说明"')) +
+    field('备注', textarea('summary', branch?.summary, 'maxlength="5000" placeholder="输入分支备注（选填）"')) +
     field('状态', select('status', statuses, branch?.status || 'doing')),
     values => {
       const name = values.get('name').trim();
@@ -292,7 +368,7 @@ function editBranch(release, branch) {
     });
 }
 function branchDetail(release, branch) {
-  openDialog('分支详情', `${details([['项目版本', `${release.project} ${release.version}`], ['分支名', branch.name], ['关联需求或改动', branch.summary], ['状态', statuses[branch.status]]])}
+  openDialog('分支详情', `${details([['项目版本', `${release.project} ${release.version}`], ['分支名', branch.name], ['备注', branch.summary], ['状态', statuses[branch.status]]])}
     <div class="dialog-actions">${action('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'left plain-danger'})}${action('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'primary'})}</div>`);
 }
 function removeRelease(release) {
@@ -559,6 +635,7 @@ const actions = {
   'board-position': key => boardPosition(findBoard(key)),
   'reset-position': key => { delete state.positions[key]; commit('已恢复面板默认位置'); },
   'task-sort': key => setTaskSort(findBoard(key)),
+  'transfer-task': key => transferTask(findTask(key)),
   'new-task': key => editTask(findBoard(key)),
   'edit-task': key => {
     const task = findTask(key);
