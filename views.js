@@ -1,4 +1,4 @@
-import {bounds, compareVersions, dateKey, dueTime, periods, periodLabel, priorities, repositoryKey, shiftDate, shortDay, statuses, taskOrder, upcoming, weekStart, workweekLabel} from './model.js';
+import {bounds, compareVersions, dateKey, dueTime, periods, periodLabel, priorities, repositoryKey, shiftDate, shortDay, statuses, legacyStatuses, statusLabel, taskOrder, upcoming, weekStart, workweekLabel} from './model.js';
 
 const paths = {
   memo: 'M5 3h14v18H5zM3 7h4M3 12h4M3 17h4M10 8h6m-6 4h5',
@@ -133,14 +133,22 @@ export function releasePage(state, ui) {
     const picker = `<label class="release-version"><span>版本</span><select data-repository="${e(key)}" aria-label="${e(project)} 的版本" title="${e(release.version)}">${versions.map(item => `<option value="${e(item.id)}"${item === release ? ' selected' : ''}>${e(item.version)}</option>`).join('')}</select></label>`;
     return `<article class="release-card"><header class="release-header"><div class="board-emblem">${icon('git')}</div><div class="release-copy"><h2>${e(project)}</h2><p>${versions.length} 个版本 <span aria-hidden="true">·</span> ${release.branches.length} 个分支</p></div>
       <div class="release-actions">${picker}${action('添加分支', 'new-branch', 'plus', {key: release.id})}${iconButton('版本操作', 'release-menu', 'more', {key: release.id, cls: 'subtle'})}</div></header>
-      ${release.notes ? `<p class="release-notes">${e(release.notes)}</p>` : ''}${releaseBranches(release, project)}</article>`;
+      ${release.notes ? `<p class="release-notes">${e(release.notes)}</p>` : ''}${releaseBranches(release, project, state)}</article>`;
   }).join('');
   return `${heading('项目版本', '按仓库管理版本和 Git 分支。', action('导入本地 Git', 'import', 'folder') + action('新建版本', 'new-release', 'plus', {cls: 'primary'}))}<div class="release-list">${cards || empty('git', '还没有仓库', '新建版本，或从本地 Git 仓库导入分支和 Tag。', action('新建版本', 'new-release', 'plus'))}</div>`;
 }
 
-function releaseBranches(release, project) {
+export function statusSelect(state, current, branch) {
+  const options = [...Object.entries(statuses), ...(state.customStatuses || []).map(text => ['custom:' + text, text]), ['add', '＋ 新增…']];
+  const legacy = Object.hasOwn(legacyStatuses, current) ? `<option hidden selected value="${current}">${e(statusLabel(current))}</option>` : '';
+  const tone = Object.hasOwn(statuses, current) || legacy ? current : 'custom';
+  const attrs = branch ? `class="pill branch-status ${tone}" data-branch-status="${e(branch.id)}" aria-label="${e(branch.name)} 的状态" title="${e(statusLabel(current))}"` : 'name="status"';
+  return `<select ${attrs}>${legacy}${options.map(([key,label]) => `<option value="${e(key)}"${current === key ? ' selected' : ''}>${e(label)}</option>`).join('')}</select>`;
+}
+
+function releaseBranches(release, project, state) {
   if (!release.branches.length) return '<p class="board-empty">此版本暂无分支记录</p>';
-  return `<div class="table-scroll"><table aria-label="${e(`${project} ${release.version} 的分支`)}"><thead><tr><th>分支名</th><th>备注</th><th>状态</th><th>操作</th></tr></thead><tbody>${release.branches.map(branch => `<tr><td><button type="button" class="table-link mono" data-action="branch-detail" data-id="${branch.id}">${e(branch.name)}</button></td><td>${e(branch.summary || '—')}</td><td><span class="pill ${branch.status}">${statuses[branch.status]}</span></td><td>${iconButton('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'subtle compact'})}${iconButton('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'subtle compact'})}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-scroll"><table aria-label="${e(`${project} ${release.version} 的分支`)}"><thead><tr><th>分支名</th><th>备注</th><th>状态</th><th>操作</th></tr></thead><tbody>${release.branches.map(branch => `<tr><td><button type="button" class="table-link mono" data-action="branch-detail" data-id="${branch.id}">${e(branch.name)}</button></td><td>${e(branch.summary || '—')}</td><td>${statusSelect(state, branch.status, branch)}</td><td>${iconButton('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'subtle compact'})}${iconButton('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'subtle compact'})}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 const inCompletedScope = (task, scope) => task.doneAt && (!scope || scope.has(task.boardId));

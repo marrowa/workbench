@@ -135,9 +135,9 @@ main { max-width: 1560px; margin: 0 auto; padding: 30px clamp(18px, 3.2vw, 45px)
 .pill { display: inline-flex; align-items: center; gap: 4px; font-weight: 660; border-radius: 5px; padding: 2px 5px; white-space: nowrap; color: #526480; background: #eaf0fa; font-size: .75rem; }
 .pill.urgent { color: #aa264b; background: #f9dbe6; }
 .pill.high { color: #875000; background: #f9e7bb; }
-.pill.doing { color: #493bc8; background: #efeeff; }
-.pill.review { color: #875000; background: #fff0ce; }
-.pill.merged { color: #096d58; background: #def5eb; }
+.pill.integration, .pill.doing { color: #493bc8; background: #efeeff; }
+.pill.pendingTest, .pill.pendingPR, .pill.reviewing, .pill.review { color: #875000; background: #fff0ce; }
+.pill.mainMerged, .pill.merged { color: #096d58; background: #def5eb; }
 .task-check { width: 19px; height: 19px; display: grid; place-items: center; margin: 1px 0 0; padding: 0; border: 1px solid #a7b2c6; border-radius: 5px; background: #fff; color: transparent; }
 .task-check .icon { width: 13px; height: 13px; }
 .task-check:hover, .task-check:focus-visible { color: var(--purple-dark); border-color: var(--purple); background: #efedff; }
@@ -219,6 +219,11 @@ dialog::backdrop { background: #18213c66; backdrop-filter: blur(2px); }
 input:not([type=checkbox]), select, textarea { width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid #dce1ed; border-radius: 7px; color: var(--ink); background: white; font-size: .92rem; font-weight: 450; }
 select { appearance: none; background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23596881' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center / 16px; padding-right: 30px; }
 .toolbar-select select { background-image: none; }
+select.branch-status { width: 9.8em; min-height: 29px; padding: 3px 6px; appearance: auto; cursor: pointer; border: 1px solid transparent; text-overflow: ellipsis; }
+select.branch-status:hover { border-color: currentColor; }
+.branch-status option { background: white; color: var(--ink); }
+.pill.testing, .pill.testMerged { color: #16569a; background: #e4f1ff; }
+.pill.partial { color: #99451a; background: #ffe9d8; }
 textarea { min-height: 82px; resize: vertical; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .dialog-actions .left { margin-right: auto; }

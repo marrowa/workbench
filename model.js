@@ -3,7 +3,17 @@ export const priorities = {
   urgent: {label: '紧急', rank: 0}, high: {label: '重要', rank: 1}, normal: {label: '普通', rank: 2},
 };
 export const periods = {day: '日', week: '周', month: '月'};
-export const statuses = {doing: '开发中', review: '待合并', merged: '已合并'};
+export const statuses = {
+  pendingTest:'待转测', testMerged:'已合入转测分支', testing:'已转测', mainMerged:'已合入主干',
+  noTest:'无需转测', integration:'联调中', pendingPR:'待提PR', reviewing:'待PR合入', partial:'部分转测',
+};
+export const legacyStatuses = {doing: '开发中', review: '待合并', merged: '已合并'};
+
+export function statusLabel(key) {
+  if (Object.hasOwn(statuses, key)) return statuses[key];
+  if (Object.hasOwn(legacyStatuses, key)) return legacyStatuses[key];
+  return key.startsWith('custom:') ? key.slice(7) : '未知状态';
+}
 
 export const id = () => globalThis.crypto.randomUUID();
 export const pad = value => String(value).padStart(2, '0');
@@ -95,9 +105,9 @@ export function createSeed(now = new Date()) {
   ];
   const tasks = rows.map(([board, title, priority, due, notes, doneAt], index) => ({id: `sample-task-${index}`, boardId: `sample-board-${board}`, title, priority, due, notes, doneAt: doneAt || null, sample: true}));
   const releases = [{id: 'sample-release', project: 'demo-gateway', version: 'v2.12.0', notes: '设备适配与发布回归。', sample: true, branches: [
-    {id: 'sample-branch-1', name: 'feature/sensor-alarm', summary: '补充传感器告警事件', status: 'doing', sample: true},
-    {id: 'sample-branch-2', name: 'feature/button-multi-press', summary: '补充双击与长按事件上报', status: 'review', sample: true},
-    {id: 'sample-branch-3', name: 'bugfix/ota-reporting', summary: '修复 OTA 后属性上报', status: 'merged', sample: true},
+    {id: 'sample-branch-1', name: 'feature/sensor-alarm', summary: '补充传感器告警事件', status: 'integration', sample: true},
+    {id: 'sample-branch-2', name: 'feature/button-multi-press', summary: '补充双击与长按事件上报', status: 'reviewing', sample: true},
+    {id: 'sample-branch-3', name: 'bugfix/ota-reporting', summary: '修复 OTA 后属性上报', status: 'mainMerged', sample: true},
   ]}];
   return {boards, tasks, releases, notified: {}, positions: {}, settings: {layout: 'grid', panelOrder: 'asc'}, showDemo: true};
 }

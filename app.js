@@ -1,5 +1,5 @@
-import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, periods, priorities, reminderKey, repositoryKey, shiftDate, statuses, stepPeriod, taskOrder, upcoming, versionMatches, weekStart} from './model.js';
-import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, formatPersonDays, icon, iconButton, mobileNav, releasePage, sidebar, topbar, visibleBoards} from './views.js';
+import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, periods, priorities, reminderKey, repositoryKey, shiftDate, statuses, statusLabel, stepPeriod, taskOrder, upcoming, versionMatches, weekStart} from './model.js';
+import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, formatPersonDays, icon, iconButton, mobileNav, releasePage, sidebar, statusSelect, topbar, visibleBoards} from './views.js';
 import {refsFromDirectory, refsFromFiles} from './git.js';
 import {mergeBackup, readBackup, writeBackup} from './backup.js';
 import {createMemos} from './memos.js';
@@ -352,23 +352,41 @@ function editRelease(release, repository = '') {
       commit(release ? '已更新版本' : '已创建版本');
     });
 }
-function editBranch(release, branch) {
+function editBranch(release, branch, addingStatus = false) {
   formDialog(branch ? '编辑分支' : '添加分支',
     field('分支名', input('name', branch?.name, 'required maxlength="250" placeholder="例如：feature/device-reporting"')) +
     field('备注', textarea('summary', branch?.summary, 'maxlength="5000" placeholder="输入分支备注（选填）"')) +
-    field('状态', select('status', statuses, branch?.status || 'doing')),
+    field('状态', statusSelect(state, addingStatus ? 'add' : branch?.status || 'pendingTest')) +
+    field('新状态名称', input('customStatus', '', 'maxlength="24" placeholder="输入状态名称"')),
     values => {
       const name = values.get('name').trim();
       if (!name) return formError('请输入分支名。');
       if (release.branches.some(item => item !== branch && item.name === name)) return formError('这个版本里已有同名分支。');
-      const record = {name, summary: values.get('summary').trim(), status: values.get('status'), sample: false};
+      let status = values.get('status');
+      if (status === 'add') {
+        const label = values.get('customStatus').trim();
+        if (!label) return formError('请输入状态名称。');
+        if (Object.values(statuses).includes(label) || state.customStatuses?.includes(label)) return formError('已有这个状态，请从列表选择。');
+        (state.customStatuses ??= []).push(label);
+        status = 'custom:' + label;
+      }
+      const record = {name, summary: values.get('summary').trim(), status, sample: false};
       if (branch) Object.assign(branch, record);
       else release.branches.push({id: id(), ...record});
       commit(branch ? '已更新分支' : '已添加分支');
     });
+  const {status, customStatus} = dialog.querySelector('form').elements;
+  function updateStatus() {
+    const adding = status.value === 'add';
+    customStatus.closest('label').hidden = !adding;
+    customStatus.disabled = !adding;
+    if (adding) customStatus.focus();
+  }
+  status.addEventListener('change', updateStatus);
+  updateStatus();
 }
 function branchDetail(release, branch) {
-  openDialog('分支详情', `${details([['项目版本', `${release.project} ${release.version}`], ['分支名', branch.name], ['备注', branch.summary], ['状态', statuses[branch.status]]])}
+  openDialog('分支详情', `${details([['项目版本', `${release.project} ${release.version}`], ['分支名', branch.name], ['备注', branch.summary], ['状态', statusLabel(branch.status)]])}
     <div class="dialog-actions">${action('删除分支', 'delete-branch', 'trash', {key: branch.id, cls: 'left plain-danger'})}${action('编辑分支', 'edit-branch', 'edit', {key: branch.id, cls: 'primary'})}</div>`);
 }
 function removeRelease(release) {
@@ -435,7 +453,7 @@ function importReview(refs) {
       }
       const existing = new Set(release.branches.map(branch => branch.name));
       const added = values.getAll('branch').filter(name => !existing.has(name));
-      added.forEach(name => release.branches.push({id: id(), name, summary: '', status: 'doing'}));
+      added.forEach(name => release.branches.push({id: id(), name, summary: '', status: 'pendingTest'}));
       if (added.length) release.sample = false;
       ui.view = 'releases';
       ui.releaseSelection.set(repositoryKey(release.project), release.id);
@@ -702,6 +720,18 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   const field = event.target;
+  if (field.matches('select[data-branch-status]')) {
+    const {release, branch} = findBranch(field.dataset.branchStatus);
+    if (field.value === 'add') {
+      field.value = branch.status;
+      return editBranch(release, branch, true);
+    }
+    branch.status = field.value;
+    branch.sample = false;
+    commit('已更新分支状态');
+    main.querySelector(`[data-branch-status="${CSS.escape(branch.id)}"]`)?.focus({preventScroll:true});
+    return;
+  }
   if (field.matches('select[data-repository]')) {
     const key = field.dataset.repository;
     ui.releaseSelection.set(key, field.value);
