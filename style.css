@@ -209,6 +209,12 @@ dialog::backdrop { background: #18213c66; backdrop-filter: blur(2px); }
 .dialog-form { display: grid; gap: 14px; }
 .field { display: grid; gap: 6px; color: #34435d; font-weight: 650; font-size: .875rem; min-width: 0; }
 .field > span { display: block; }
+.effort-input { position: relative; }
+.effort-input input { width: 100%; padding-right: 4em; }
+.effort-input > span { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); color: #586882; font-weight: 400; pointer-events: none; }
+.task-effort { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.task-meta .task-effort { padding-left: 7px; border-left: 1px solid #cbd3e0; }
+.table-shell.completed-week table { min-width: 690px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 input:not([type=checkbox]), select, textarea { width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid #dce1ed; border-radius: 7px; color: var(--ink); background: white; font-size: .92rem; font-weight: 450; }
 select { appearance: none; background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23596881' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center / 16px; padding-right: 30px; }

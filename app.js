@@ -1,5 +1,5 @@
 import {bounds, createSeed, dateKey, dueTime, id, normalizeRefs, parseRefText, periods, priorities, reminderKey, repositoryKey, shiftDate, statuses, stepPeriod, taskOrder, upcoming, versionMatches, weekStart} from './model.js';
-import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, icon, iconButton, mobileNav, releasePage, sidebar, topbar, visibleBoards} from './views.js';
+import {action, boardPage, completedPage, completedRows, e, formatDone, formatDue, formatPersonDays, icon, iconButton, mobileNav, releasePage, sidebar, topbar, visibleBoards} from './views.js';
 import {refsFromDirectory, refsFromFiles} from './git.js';
 import {mergeBackup, readBackup, writeBackup} from './backup.js';
 import {createMemos} from './memos.js';
@@ -190,11 +190,15 @@ function editTask(board, task) {
   formDialog(task ? '编辑任务' : '新建任务',
     field('任务名称', input('title', task?.title, 'required maxlength="140" placeholder="输入任务名称"')) +
     `<div class="field-grid">${field('截止时间', input('due', task?.due, 'type="datetime-local"'))}${field('紧急程度', select('priority', Object.fromEntries(Object.entries(priorities).map(([key, value]) => [key, value.label])), task?.priority || 'normal'))}</div>` +
+    field('花费人天', `<span class="effort-input">${input('personDays', task?.personDays, 'type="number" min="0" step="any" inputmode="decimal" placeholder="选填，例如 0.5"')}<span aria-hidden="true">人天</span></span>`) +
     field('备注', textarea('notes', task?.notes, 'maxlength="5000" placeholder="记录需求、检查项或相关链接"')),
     values => {
       const title = values.get('title').trim();
       if (!title) return formError('请输入任务名称。');
-      const record = {title, due: values.get('due'), priority: values.get('priority'), notes: values.get('notes').trim(), sample: false};
+      const rawDays = values.get('personDays');
+      const personDays = rawDays === '' ? null : Number(rawDays);
+      if (personDays !== null && (!Number.isFinite(personDays) || personDays < 0)) return formError('请填写非负的人天数。');
+      const record = {title, personDays, due: values.get('due'), priority: values.get('priority'), notes: values.get('notes').trim(), sample: false};
       if (task) {
         if (task.due !== record.due) delete state.notified[reminderKey(task)];
         Object.assign(task, record);
@@ -206,7 +210,7 @@ function taskDetail(task) {
   const board = findBoard(task.boardId);
   openDialog(task.title, `${details([
     ['面板', board?.name], ['状态', task.doneAt ? '已完成' : '待处理'], ['紧急程度', priorities[task.priority].label],
-    ['截止时间', formatDue(task.due, true)], ...task.doneAt ? [['完成时间', formatDone(task.doneAt)]] : [], ['备注', task.notes],
+    ['花费人天', formatPersonDays(task.personDays)], ['截止时间', formatDue(task.due, true)], ...task.doneAt ? [['完成时间', formatDone(task.doneAt)]] : [], ['备注', task.notes],
   ])}<div class="dialog-actions">${action('删除任务', 'delete-task', 'trash', {key: task.id, cls: 'left plain-danger'})}${action('编辑', 'edit-task', 'edit', {key: task.id})}${action(task.doneAt ? '恢复待办' : '标记完成', task.doneAt ? 'restore-task' : 'complete', task.doneAt ? 'refresh' : 'check', {key: task.id, cls: 'primary'})}</div>`);
 }
 function removeTask(task) {

@@ -35,7 +35,7 @@ export function readBackup(text) {
     Number.isFinite(memo.updated) && Number.isFinite(new Date(memo.updated).getTime()))) throw new Error('备份中包含无效的备忘录。');
   if (!unique(boards, board => validText(board.name, 80, true) && own(periods, board.period) && validDay(board.date) && ['indigo', 'teal', 'amber'].includes(board.color) && ['auto', 'manual'].includes(board.sort) && Array.isArray(board.order))) throw new Error('备份中包含无效的待办面板。');
   const boardIds = new Set(boards.map(board => board.id));
-  if (!unique(tasks, task => boardIds.has(task.boardId) && validText(task.title, 140, true) && validDue(task.due) && own(priorities, task.priority) && validText(task.notes, 5000) && (task.doneAt === null || (typeof task.doneAt === 'string' && Number.isFinite(Date.parse(task.doneAt)))))) throw new Error('备份中包含无效的任务。');
+  if (!unique(tasks, task => boardIds.has(task.boardId) && validText(task.title, 140, true) && validDue(task.due) && (task.personDays == null || (Number.isFinite(task.personDays) && task.personDays >= 0)) && own(priorities, task.priority) && validText(task.notes, 5000) && (task.doneAt === null || (typeof task.doneAt === 'string' && Number.isFinite(Date.parse(task.doneAt)))))) throw new Error('备份中包含无效的任务。');
   if (!unique(releases, release => validText(release.project, 100, true) && validText(release.version, 250, true) && validText(release.notes, 5000) && unique(release.branches, branch => validText(branch.name, 1024, true) && validText(branch.summary, 5000) && own(statuses, branch.status)))) throw new Error('备份中包含无效的项目版本或分支。');
   const branchIds = releases.flatMap(release => release.branches.map(branch => branch.id));
   if (new Set(branchIds).size !== branchIds.length) throw new Error('备份中包含重复的分支记录。');
@@ -45,7 +45,7 @@ export function readBackup(text) {
     memos: memos.map(({id, title, body, tags, kind, language, pinned, deleted, updated}) =>
       ({id, title, body, tags, kind, language, pinned, deleted, updated})),
     boards: boards.map(({id, name, period, date, color, sort, order, sample}) => ({id, name, period, date, color, sort, order: [...new Set(order)].filter(key => taskById.get(key)?.boardId === id), sample: sample === true})),
-    tasks: tasks.map(({id, boardId, title, due, priority, notes, doneAt, sample}) => ({id, boardId, title, due, priority, notes, doneAt, sample: sample === true})),
+    tasks: tasks.map(({id, boardId, title, due, personDays, priority, notes, doneAt, sample}) => ({id, boardId, title, due, personDays, priority, notes, doneAt, sample: sample === true})),
     releases: releases.map(({id, project, version, notes, branches, sample}) => ({id, project, version, notes, branches: branches.map(branch => ({id: branch.id, name: branch.name, summary: branch.summary, status: branch.status, sample: branch.sample === true})), sample: sample === true})),
     positions: Object.fromEntries(boards.flatMap(board => {
       const value = data.positions?.[board.id];

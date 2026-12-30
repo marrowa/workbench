@@ -84,7 +84,7 @@ function taskRow(task, manual) {
   const due = task.due ? formatDue(task.due) : '无截止时间';
   const title = e(task.title);
   return `<article class="task ${task.priority}" data-task="${task.id}"><button class="task-check" type="button" data-action="complete" data-id="${task.id}" aria-label="完成任务：${title}" title="标记完成">${icon('check')}</button>
-    <div><button type="button" class="task-title" data-action="task-detail" data-id="${task.id}">${title}</button><div class="task-meta"><span class="pill ${task.priority}">${priorities[task.priority].label}</span><span class="due-date ${overdue ? 'overdue' : ''}">${icon('clock')}${overdue ? '已逾期 · ' : ''}${e(due)}</span></div></div>
+    <div><button type="button" class="task-title" data-action="task-detail" data-id="${task.id}">${title}</button><div class="task-meta"><span class="pill ${task.priority}">${priorities[task.priority].label}</span><span class="due-date ${overdue ? 'overdue' : ''}">${icon('clock')}${overdue ? '已逾期 · ' : ''}${e(due)}</span>${Number.isFinite(task.personDays) ? `<span class="task-effort">${formatPersonDays(task.personDays)}</span>` : ''}</div></div>
     <div class="task-actions">${manual ? iconButton('拖动任务或调整顺序', 'task-order', 'grip', {key: task.id, cls: 'subtle task-drag', attrs: 'data-task-drag'}) : iconButton('编辑任务', 'edit-task', 'more', {key: task.id, cls: 'subtle compact'})}</div></article>`;
 }
 function boardCard(board, state, position) {
@@ -145,6 +145,8 @@ function releaseBranches(release, project) {
 
 const inCompletedScope = (task, scope) => task.doneAt && (!scope || scope.has(task.boardId));
 
+export const formatPersonDays = value => Number.isFinite(value) ? `${value} 人天` : '—';
+
 export function completedRows(state, ui) {
   const {completedWeek, completedFilter, completedScope} = ui;
   const [monday, sunday] = bounds(completedWeek, 'week');
@@ -160,9 +162,9 @@ export function completedRows(state, ui) {
     if (search && ![task.title, task.notes, names.get(task.boardId)].some(value => value?.toLowerCase().includes(search))) continue;
     (day <= friday ? weekdays : weekend).push(task);
   }
-  const rows = tasks => tasks.map(task => `<tr><td><button class="table-link" type="button" data-action="task-detail" data-id="${task.id}">${e(task.title)}</button></td><td>${e(names.get(task.boardId) || '已删除的面板')}</td><td><span class="pill ${task.priority}">${priorities[task.priority].label}</span></td><td>${e(formatDone(task.doneAt))}</td><td>${iconButton('恢复待办', 'restore-task', 'refresh', {key: task.id, cls: 'subtle compact'})}</td></tr>`).join('');
+  const rows = tasks => tasks.map(task => `<tr><td><button class="table-link" type="button" data-action="task-detail" data-id="${task.id}">${e(task.title)}</button></td><td>${e(names.get(task.boardId) || '已删除的面板')}</td><td><span class="pill ${task.priority}">${priorities[task.priority].label}</span></td><td class="task-effort">${formatPersonDays(task.personDays)}</td><td>${e(formatDone(task.doneAt))}</td><td>${iconButton('恢复待办', 'restore-task', 'refresh', {key: task.id, cls: 'subtle compact'})}</td></tr>`).join('');
   const count = weekdays.length + weekend.length;
-  const content = count ? `<div class="table-scroll"><table aria-labelledby="completed-week-title"><thead><tr><th>任务</th><th>面板</th><th>优先级</th><th>完成时间</th><th>操作</th></tr></thead><tbody>${rows(weekdays)}</tbody>${weekend.length ? `<tbody><tr class="completed-weekend"><th scope="rowgroup" colspan="5">周末完成 <span>${shortDay(shiftDate(monday, 5))} – ${shortDay(sunday)}</span></th></tr>${rows(weekend)}</tbody>` : ''}</table></div>` : empty('done', search ? '没有匹配的任务' : '这一周还没有完成记录', search ? '试试其他关键词，或切换到另一周。' : '可以切换周次查看之前完成的任务。');
+  const content = count ? `<div class="table-scroll"><table aria-labelledby="completed-week-title"><thead><tr><th>任务</th><th>面板</th><th>优先级</th><th>花费人天</th><th>完成时间</th><th>操作</th></tr></thead><tbody>${rows(weekdays)}</tbody>${weekend.length ? `<tbody><tr class="completed-weekend"><th scope="rowgroup" colspan="6">周末完成 <span>${shortDay(shiftDate(monday, 5))} – ${shortDay(sunday)}</span></th></tr>${rows(weekend)}</tbody>` : ''}</table></div>` : empty('done', search ? '没有匹配的任务' : '这一周还没有完成记录', search ? '试试其他关键词，或切换到另一周。' : '可以切换周次查看之前完成的任务。');
   return `<section class="table-shell completed-week"><header><h2 id="completed-week-title">${workweekLabel(monday)}</h2><span class="count-badge">${count} 项任务</span></header>${content}</section>`;
 }
 export function completedPage(state, ui) {
